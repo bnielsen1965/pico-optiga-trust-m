@@ -86,9 +86,6 @@ typedef struct {
     int (*store_set)(void *dev, const fido_pin_record_t *rec);
     // Random bytes (the chip TRNG).
     int (*rand)(void *dev, uint8_t *buf, uint32_t len);
-    // Optional debug log (device-only; leave NULL on host). Called with a
-    // short human-readable line at the key clientPin decision points.
-    void (*log)(void *dev, const char *line);
     void *dev;
 } fido_pin_ops_t;
 

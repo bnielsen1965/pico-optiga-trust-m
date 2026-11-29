@@ -35,8 +35,6 @@
 #include "fido_sha256.h"  // fido_sha256 (LEFT(SHA-256(newPin),16))
 
 #include <string.h>
-#include <stdarg.h>
-#include <stdio.h>
 
 // The protocol-2 payload sizes: newPinEnc decrypts to a 64-byte paddedPin;
 // pinHashEnc decrypts to the 16-byte LEFT(SHA-256(PIN),16).
@@ -75,22 +73,6 @@ static void resp_ok(fido_cbor_enc_t *e, uint8_t *resp, uint32_t *resp_len)
     }
     resp[0] = FIDO_CTAP2_OK;
     *resp_len = 1 + e->len;
-}
-
-// --- debug logging (device-only; a no-op when ops.log is NULL) ----------------
-// Formats a line and hands it to the installed log hook. The host suite never
-// installs a hook, so this compiles to nothing there.
-static void pin_log(const fido_pin_ctx_t *ctx, const char *fmt, ...)
-{
-    char buf[256];
-    va_list ap;
-    if (NULL == ctx->ops.log) {
-        return;
-    }
-    va_start(ap, fmt);
-    vsnprintf(buf, sizeof buf, fmt, ap);
-    va_end(ap);
-    ctx->ops.log(ctx->ops.dev, buf);
 }
 
 // --- key agreement + token state ---------------------------------------------
@@ -646,16 +628,6 @@ static void handle_get_key_agreement(fido_pin_ctx_t *ctx,
         resp_err(resp, resp_max, resp_len, FIDO_CTAP2_ERR_OTHER);
         return;
     }
-    {
-        // Diagnostic: dump the keyAgreement COSE_Key bytes so a browser
-        // trace can be checked byte-for-byte.
-        char hx[2 * FIDO_COSE_ECDH_ES256_LEN + 1];
-        for (uint32_t i = 0; i < FIDO_COSE_ECDH_ES256_LEN; i++) {
-            snprintf(hx + 2 * i, 3, "%02x", cose[i]);
-        }
-        pin_log(ctx, "[pin] 0x02 COSE len=%u %s",
-                (unsigned)FIDO_COSE_ECDH_ES256_LEN, hx);
-    }
     fido_cbor_enc_t e;
     fido_cbor_enc_init(&e, resp + 1, resp_max - 1);
     fido_cbor_enc_map(&e, 1);
@@ -698,24 +670,9 @@ uint8_t fido_pin_verify_request(const fido_pin_ctx_t *ctx,
                                 const uint8_t puap[32], uint32_t required_perm,
                                 const uint8_t *rpid, uint32_t rpid_len)
 {
-    char rp[128];
-    if (NULL != rpid && rpid_len < sizeof rp) {
-        memcpy(rp, rpid, rpid_len);
-        rp[rpid_len] = 0;
-    } else {
-        rp[0] = 0;
-    }
-    pin_log(ctx,
-        "[pin] verify req_perm=0x%02x tok_perm=0x%02x tok_valid=%d "
-        "has_rp=%d rpid=\"%s\" (len=%u)",
-        (unsigned)required_perm, (unsigned)ctx->token_perm,
-        (int)ctx->token_valid, (int)ctx->token_has_rp, rp,
-        (unsigned)rpid_len);
-
     // 1. A token must be live (issued by getPinToken/0x09, not yet
     // invalidated by a fresh key agreement, a PIN failure, or power).
     if (!ctx->token_valid) {
-        pin_log(ctx, "[pin] verify FAIL: no live token -> PUAT_REQUIRED");
         return FIDO_CTAP2_ERR_PUAT_REQUIRED;
     }
     // 2. authenticate(token, clientDataHash) == pinUvAuthParam.
@@ -723,16 +680,13 @@ uint8_t fido_pin_verify_request(const fido_pin_ctx_t *ctx,
     if (NULL == ctx->ops.hmac
         || 0 != ctx->ops.hmac(ctx->ops.dev, ctx->token, client_data_hash, 32,
                               mac)) {
-        pin_log(ctx, "[pin] verify FAIL: hmac hook -> OTHER");
         return FIDO_CTAP2_ERR_OTHER;
     }
     if (0 != const_eq(mac, puap, 32)) {
-        pin_log(ctx, "[pin] verify FAIL: hmac mismatch -> PIN_AUTH_INVALID");
         return FIDO_CTAP2_ERR_PIN_AUTH_INVALID;
     }
     // 3. The token's permission must cover the operation.
     if (0 == (ctx->token_perm & required_perm)) {
-        pin_log(ctx, "[pin] verify FAIL: perm bit -> UNAUTHORIZED_PERMISSION");
         return FIDO_CTAP2_ERR_UNAUTHORIZED_PERMISSION;
     }
     // 4. If the token was scoped to an RP, the request's rpId must match.
@@ -740,12 +694,9 @@ uint8_t fido_pin_verify_request(const fido_pin_ctx_t *ctx,
         uint8_t rp_hash[32];
         fido_sha256(rpid, rpid_len, rp_hash);
         if (0 != const_eq(rp_hash, ctx->token_rp_hash, 32)) {
-            pin_log(ctx,
-                    "[pin] verify FAIL: rpid mismatch -> UNAUTHORIZED_PERMISSION");
             return FIDO_CTAP2_ERR_UNAUTHORIZED_PERMISSION;
         }
     }
-    pin_log(ctx, "[pin] verify OK");
     return 0;
 }
 
@@ -1000,9 +951,6 @@ static void issue_token(fido_pin_ctx_t *ctx, const uint8_t aes_key[32],
     ctx->token_issued_ms = now_ms;
     ctx->token_deadline_ms = 0;
 
-    pin_log(ctx, "[pin] token issued perm=0x%02x has_rp=%d",
-            (unsigned)ctx->token_perm, (int)ctx->token_has_rp);
-
     if (resp_max < 2) {
         resp_err(resp, resp_max, resp_len, FIDO_CTAP2_ERR_OTHER);
         return;
@@ -1099,15 +1047,6 @@ static void handle_uv_token_perms(fido_pin_ctx_t *ctx, const pin_req_t *r,
                                   uint32_t now_ms, uint8_t *resp,
                                   uint32_t resp_max, uint32_t *resp_len)
 {
-    char rp[128];
-    if (r->has_rpid && r->rpid_len < sizeof rp) {
-        memcpy(rp, r->rpid, r->rpid_len);
-        rp[r->rpid_len] = 0;
-    } else {
-        rp[0] = 0;
-    }
-    pin_log(ctx, "[pin] 0x09 req perms=0x%02x rpid=\"%s\" (len=%u)",
-            (unsigned)r->perm, rp, (unsigned)r->rpid_len);
     if (!r->has_perm) {
         resp_err(resp, resp_max, resp_len, FIDO_CTAP2_ERR_MISSING_PARAMETER);
         return;
@@ -1183,13 +1122,10 @@ void fido_pin_handle(fido_pin_ctx_t *ctx, const uint8_t *req, uint32_t req_len,
     fido_cbor_dec_init(&d, req, req_len);
     const uint8_t err = parse_req(&d, &r);
     if (0 != err) {
-        pin_log(ctx, "[pin] clientPin parse FAIL subcmd-err=0x%02x", (unsigned)err);
         resp_err(resp, resp_max, resp_len, err);
         return;
     }
 
-    pin_log(ctx, "[pin] clientPin subcmd=0x%02x (req_len=%u)",
-            (unsigned)r.subcmd, (unsigned)req_len);
     switch (r.subcmd) {
     case FIDO_PIN_INS_GET_PIN_RETRIES:
         handle_get_pin_retries(ctx, resp, resp_max, resp_len);
@@ -1215,7 +1151,4 @@ void fido_pin_handle(fido_pin_ctx_t *ctx, const uint8_t *req, uint32_t req_len,
                  FIDO_CTAP2_ERR_INVALID_SUBCOMMAND);
         break;
     }
-    pin_log(ctx, "[pin] clientPin subcmd=0x%02x -> status=0x%02x",
-            (unsigned)r.subcmd,
-            (*resp_len > 0u) ? (unsigned)resp[0] : 0u);
 }

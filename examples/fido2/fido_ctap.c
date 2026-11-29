@@ -3,7 +3,6 @@
 
 #include "fido_ctap.h"
 
-#include <stdio.h>
 #include <string.h>
 
 #include "fido_cbor.h"
@@ -1681,17 +1680,7 @@ void fido_ctap_dispatch(void *vctx, const uint8_t *req, uint32_t req_len,
                 }
             }
         }
-        printf("[ga] allow=%d n_allow=%u count=%u\n",
-               (int)ga->allow, (unsigned)m.n_allow, (unsigned)ga->count);
-        {
-            unsigned total = 0;
-            for (int i = 0; i < FIDO_CRED_MAX; i++) {
-                if (ctx->creds.present[i]) total++;
-            }
-            printf("[ga] store_total=%u\n", total);
-        }
         if (0 == ga->count) {
-            printf("[ga] -> NO_CREDENTIALS\n");
             resp[0] = FIDO_CTAP2_ERR_NO_CREDENTIALS;
             return;
         }
