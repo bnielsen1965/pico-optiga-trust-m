@@ -43,6 +43,11 @@
 #define FIDO_CRED_USER_HANDLE_MAX  64   // user.id (the account ID)
 #define FIDO_CRED_NAME_MAX         32   // user.name
 #define FIDO_CRED_DISPLAY_NAME_MAX 32   // user.displayName
+// The rp.id (the site hostname) — stored in PLAINTEXT (display-only; the
+// RP binding/matching still uses rp_id_hash). 255 is the WebAuthn max rp.id
+// length; the record is encrypted at rest, so this is a privacy field, not a
+// protocol one.
+#define FIDO_CRED_RP_ID_MAX        255  // rp.id (the site name)
 
 typedef struct {
     uint8_t  slot;                        // the chip key slot (3-6)
@@ -55,13 +60,16 @@ typedef struct {
     char     name[FIDO_CRED_NAME_MAX];
     uint8_t  display_name_len;
     char     display_name[FIDO_CRED_DISPLAY_NAME_MAX];
+    uint8_t  rp_id_len;
+    char     rp_id[FIDO_CRED_RP_ID_MAX];  // the site name (display-only)
     uint32_t crc32;                       // over all preceding bytes
 } fido_cred_record_t;
 
-// The file size — the struct is padding-free, so the image IS the struct.
+// The file size — the struct is the byte-exact image (the trailing 3 bytes
+// of CRC-alignment padding before crc32 are part of the image).
 #define FIDO_CRED_FILE_SIZE (sizeof(fido_cred_record_t))
-_Static_assert(sizeof(fido_cred_record_t) == 236,
-               "credential record must stay a 236-byte fixed image");
+_Static_assert(sizeof(fido_cred_record_t) == 492,
+               "credential record must stay a 492-byte fixed image");
 
 // Encode a record into the file image (computes the CRC).
 void fido_cred_record_encode(const fido_cred_record_t *rec,

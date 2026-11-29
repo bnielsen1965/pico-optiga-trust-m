@@ -197,6 +197,8 @@ typedef struct {
 typedef struct {
     uint8_t  client_data_hash[32];
     uint8_t  rp_id_hash[32];   // SHA-256(rp.id)
+    uint8_t  rp_id_len;
+    char     rp_id[FIDO_CRED_RP_ID_MAX];   // the site name (display-only)
     uint8_t  cred_id[FIDO_MC_CRED_ID_LEN];
     uint8_t  user_handle_len;
     uint8_t  user_handle[FIDO_CRED_USER_HANDLE_MAX];
@@ -270,6 +272,15 @@ typedef struct {
     // When true, the pinUvAuthParam is verified against the live token and
     // the authData UV bit is set on success. Flipped at phase 5.
     bool client_pin_live;
+
+    // The vault gate (app-set). When true, makeCredential and getAssertion
+    // fail with UNAUTHORIZED_PERMISSION before any processing: the resident
+    // credential records are encrypted under a key that only exists while
+    // the app's vault is unlocked, so they cannot be read or written while
+    // it is locked. GET_INFO and clientPin are NOT gated (the device stays
+    // discoverable and the PIN stays settable). The app sets this from its
+    // vault state; false (the default) leaves the baseline behavior intact.
+    bool vault_locked;
 
     // CTAP RESET completion: the app's FULL factory reset (filesystem
     // erase, chip re-key + public-key cache, RAM state) — 0 on success.

@@ -48,6 +48,8 @@ static void rec_fill(fido_cred_record_t *rec, uint8_t slot)
     rec->name_len = 4;
     memcpy(rec->display_name, "User", 4);
     rec->display_name_len = 4;
+    memcpy(rec->rp_id, "example.com", 11);
+    rec->rp_id_len = 11;
 }
 
 // --- persistence hooks ------------------------------------------------------------
@@ -173,6 +175,7 @@ static void t_range(void)
     RANGE_EDGE("user_handle_len 64",   rec.user_handle_len = 64);
     RANGE_EDGE("name_len 32",          rec.name_len = 32);
     RANGE_EDGE("display_name_len 32",  rec.display_name_len = 32);
+    RANGE_EDGE("rp_id_len 255",        rec.rp_id_len = FIDO_CRED_RP_ID_MAX);
 
 #undef RANGE_CASE
 #undef RANGE_EDGE

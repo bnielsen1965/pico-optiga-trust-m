@@ -723,8 +723,12 @@ static uint8_t parse_make_credential(fido_ctap_ctx_t *ctx,
         return FIDO_CTAP2_ERR_MISSING_PARAMETER;
     }
 
-    // rp.id -> rpIdHash (WebAuthn §6.1: SHA-256 of the rp.id string).
+    // rp.id -> rpIdHash (WebAuthn §6.1: SHA-256 of the rp.id string). The
+    // plaintext rp.id is also carried into the committed pending state so
+    // the credential record can store the site name (display-only).
     fido_sha256(m.rp_id, m.rp_id_len, m.p.rp_id_hash);
+    m.p.rp_id_len = (uint8_t)m.rp_id_len;
+    memcpy(m.p.rp_id, m.rp_id, m.rp_id_len);
 
     // pinUvAuthParam (phase 4): verify against the live token. Only
     // reachable when client_pin_live (the parse captured it); a valid param
@@ -1364,6 +1368,8 @@ static int mc_create(fido_ctap_ctx_t *ctx, uint8_t *resp, uint32_t resp_max,
     memcpy(rec.name, p->name, p->name_len);
     rec.display_name_len = p->display_name_len;
     memcpy(rec.display_name, p->display_name, p->display_name_len);
+    rec.rp_id_len = p->rp_id_len;
+    memcpy(rec.rp_id, p->rp_id, p->rp_id_len);
     if (0 != fido_cred_store_insert(&ctx->creds, idx, &rec)) {
         ctx->pending_active = false;
         resp[0]   = FIDO_CTAP2_ERR_OTHER;
@@ -1572,6 +1578,12 @@ void fido_ctap_dispatch(void *vctx, const uint8_t *req, uint32_t req_len,
         return;
     }
     case FIDO_CTAP_INS_MAKE_CREDENTIAL: {
+        if (ctx->vault_locked) {
+            // The credential records are vault-encrypted: they cannot be
+            // written while the vault is locked.
+            resp[0] = FIDO_CTAP2_ERR_UNAUTHORIZED_PERMISSION;
+            return;
+        }
         if (ctx->pending_active) {
             // The transport serializes channels (a deferred transaction
             // keeps its channel busy), so this is defensive only.
@@ -1595,6 +1607,12 @@ void fido_ctap_dispatch(void *vctx, const uint8_t *req, uint32_t req_len,
         return;
     }
     case FIDO_CTAP_INS_GET_ASSERTION: {
+        if (ctx->vault_locked) {
+            // The credential records are vault-encrypted: they cannot be
+            // read while the vault is locked.
+            resp[0] = FIDO_CTAP2_ERR_UNAUTHORIZED_PERMISSION;
+            return;
+        }
         if (ctx->pending_active) {
             // The transport serializes channels (a deferred transaction
             // keeps its channel busy), so this is defensive only.

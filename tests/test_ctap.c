@@ -2834,6 +2834,43 @@ static void t_pin_ga_on_precedence(void)
     CHECK(0x05 == flags);   // UP|UV
 }
 
+// The vault gate: while vault_locked, makeCredential/getAssertion fail with
+// UNAUTHORIZED_PERMISSION (the records are vault-encrypted and unreadable),
+// while GET_INFO stays open (the device remains discoverable). With the gate
+// open, the same bare commands proceed to parameter validation instead.
+static void t_vault_gate(void)
+{
+    uint8_t req[8];
+    uint8_t resp[512];
+
+    s_ctx.vault_locked = true;
+
+    // makeCredential (bare command byte): gated -> UNAUTHORIZED_PERMISSION.
+    uint32_t n = msg(req, FIDO_CTAP_INS_MAKE_CREDENTIAL, NULL, 0);
+    uint32_t len = dispatch(req, n, resp, sizeof resp);
+    CHECK(len == 1 && resp[0] == FIDO_CTAP2_ERR_UNAUTHORIZED_PERMISSION);
+
+    // getAssertion (bare command byte): gated -> UNAUTHORIZED_PERMISSION.
+    n = msg(req, FIDO_CTAP_INS_GET_ASSERTION, NULL, 0);
+    len = dispatch(req, n, resp, sizeof resp);
+    CHECK(len == 1 && resp[0] == FIDO_CTAP2_ERR_UNAUTHORIZED_PERMISSION);
+
+    // GET_INFO: NOT gated (the device stays discoverable while locked).
+    n = msg(req, FIDO_CTAP_INS_GET_INFO, NULL, 0);
+    len = dispatch(req, n, resp, sizeof resp);
+    CHECK(len > 1 && resp[0] == FIDO_CTAP2_OK);
+
+    // Gate open: the bare commands now proceed to parameter validation
+    // (MISSING_PARAMETER), NOT the vault gate.
+    s_ctx.vault_locked = false;
+    n = msg(req, FIDO_CTAP_INS_MAKE_CREDENTIAL, NULL, 0);
+    len = dispatch(req, n, resp, sizeof resp);
+    CHECK(len == 1 && resp[0] == FIDO_CTAP2_ERR_MISSING_PARAMETER);
+    n = msg(req, FIDO_CTAP_INS_GET_ASSERTION, NULL, 0);
+    len = dispatch(req, n, resp, sizeof resp);
+    CHECK(len == 1 && resp[0] == FIDO_CTAP2_ERR_MISSING_PARAMETER);
+}
+
 int main(void)
 {
     fido_ctap_ctx_init(&s_ctx);
@@ -2901,6 +2938,7 @@ int main(void)
     t_reset_late();
     t_reset_errors();
     t_dispatch_truncated();
+    t_vault_gate();
 
     // The clientPin gate (phase 4): the mc/ga pinUvAuthParam.
     t_pin_mc_off();
