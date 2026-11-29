@@ -20,16 +20,23 @@
 #include <stddef.h>
 #include <stdint.h>
 
+// One hundred twenty-eight records — also the GET_INFO
+// remainingDiscoverableCredentials capacity (FIDO_CTAP_MAX_CREDENTIALS must
+// stay in sync). Not a hardware bound: each record is 236 B held in RAM
+// (128 * 236 = 30 KB, well inside the RP2350's 520 KB SRAM) and mirrored
+// one-file-per-record to littlefs. The cap was raised from 32 (an arbitrary
+// first choice) to give real headroom; the getAssertion match-mask is a
+// byte array sized to this constant, so it scales without a width limit.
+#define FIDO_CRED_MAX        128
+
 // In the one-key model the record's "slot" field is the table index
 // (0..FIDO_CRED_MAX-1), not a chip key slot: every record signs with the
 // single 0xE0F3 key, so the field only addresses the metadata row. The
-// key backend (fido_optiga.c) ignores it.
+// key backend (fido_optiga.c) ignores it. The range is DERIVED from
+// FIDO_CRED_MAX so the two can never desync (a slot field is validated
+// against FIDO_CRED_SLOT_MAX in record_valid()).
 #define FIDO_CRED_SLOT_MIN   0
-#define FIDO_CRED_SLOT_MAX   31
-// Thirty-two records — also the GET_INFO
-// remainingDiscoverableCredentials (FIDO_CTAP_MAX_CREDENTIALS must stay
-// in sync).
-#define FIDO_CRED_MAX        32
+#define FIDO_CRED_SLOT_MAX   (FIDO_CRED_MAX - 1)
 
 // Field limits (the WebAuthn entity sizes we commit to storing):
 #define FIDO_CRED_CRED_ID_MAX      64   // credential ID

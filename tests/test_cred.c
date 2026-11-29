@@ -145,7 +145,7 @@ static void t_range(void)
         printf("    %s rejected\n", label); \
     } while (0)
 
-    RANGE_CASE("slot high (32)",       rec.slot = 32);
+    RANGE_CASE("slot high (128)",      rec.slot = 128);
     RANGE_CASE("slot high (0xFF)",     rec.slot = 0xFF);
     RANGE_CASE("cred_id_len 0",        rec.cred_id_len = 0);
     RANGE_CASE("cred_id_len 65",       rec.cred_id_len = 65);
@@ -166,7 +166,7 @@ static void t_range(void)
     } while (0)
 
     RANGE_EDGE("slot 0",               rec.slot = 0);
-    RANGE_EDGE("slot 31",              rec.slot = 31);
+    RANGE_EDGE("slot 127",             rec.slot = 127);
     RANGE_EDGE("cred_id_len 1",        rec.cred_id_len = 1);
     RANGE_EDGE("cred_id_len 64",       rec.cred_id_len = 64);
     RANGE_EDGE("user_handle_len 0",    rec.user_handle_len = 0);
@@ -178,7 +178,7 @@ static void t_range(void)
 #undef RANGE_EDGE
 }
 
-// alloc() hands out 0, 1, 2, 3 and then -1.
+// alloc() hands out 0, 1, 2, ... FIDO_CRED_MAX-1 and then -1.
 static void t_alloc(void)
 {
     fido_cred_store_t s;
@@ -217,7 +217,7 @@ static void t_load(void)
 
     // Out-of-range field (CRC valid).
     fido_cred_record_t oor = rec;
-    oor.slot = 32;
+    oor.slot = 128;   // FIDO_CRED_SLOT_MAX + 1 — out of range
     oor.crc32 = fido_cred_crc32((const uint8_t *)&oor, FIDO_CRED_FILE_SIZE - 4);
     fido_cred_store_load(&s, 0, &oor);
     CHECK(!s.present[0]);
@@ -280,7 +280,7 @@ static void t_insert(void)
     s.save = fake_save;
 
     fido_cred_record_t rec;
-    rec_fill(&rec, FIDO_CRED_SLOT_MAX); // slot 31 — the hook must see 31
+    rec_fill(&rec, FIDO_CRED_SLOT_MAX); // slot 127 — the hook must see 127
     rec.crc32 = 0;                      // insert() must compute the CRC
 
     CHECK(-1 == fido_cred_store_insert(&s, -1, &rec));
@@ -288,7 +288,7 @@ static void t_insert(void)
     CHECK(-1 == fido_cred_store_insert(&s, 0, NULL));
 
     fido_cred_record_t oor = rec;
-    oor.slot = 32;
+    oor.slot = 128;   // FIDO_CRED_SLOT_MAX + 1 — out of range
     CHECK(-1 == fido_cred_store_insert(&s, 0, &oor));
     CHECK(0 == s_save_calls); // nothing persisted for a rejected record
 

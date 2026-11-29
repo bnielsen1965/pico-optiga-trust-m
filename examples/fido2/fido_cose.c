@@ -7,33 +7,33 @@
 #include <stddef.h>
 #include <string.h>
 
-uint32_t fido_cose_encode_es256(const uint8_t pub[64], uint8_t *out,
-                                uint32_t out_max)
+// Shared encoder for the 5-entry CTAP2 COSE_Key map
+//   { 1: 2, 3: alg, -1: 1, -2: X, -3: Y }
+// (kty EC2, crv P-256 = 1) in the CTAP 2.3 spec's label layout
+// (getPublicKey: 1=kty, 3=alg, -1=crv, -2=x, -3=y) — the form Yubico's
+// python-fido2 and Firefox's authenticator-rs both require. Keys are in
+// ascending encoded-byte order (0x01, 0x03, 0x20, 0x21, 0x22 — the RFC
+// 8949 canonical sort). The only variable field is the COSE algorithm
+// identifier (label 3), which differs by use:
+//   * credential public key  -> -7  (ES256, ECDSA signing)
+//   * keyAgreement ephemeral -> -25 (ECDH-ES / HKDF-SHA-256)
+// Chrome's KeyAgreementResponse::ParseFromCOSE (device/fido/pin.cc)
+// REJECTS the keyAgreement key unless alg == -25; libfido2 is lenient
+// and accepts -7, which is why the CLI worked but the browser did not.
+static uint32_t cose_encode(const uint8_t pub[64], uint8_t *out,
+                            uint32_t out_max, int alg, uint32_t min_len)
 {
-    if ((NULL == pub) || (NULL == out) || (out_max < FIDO_COSE_ES256_LEN)) {
+    if ((NULL == pub) || (NULL == out) || (out_max < min_len)) {
         return 0;
     }
 
     fido_cbor_enc_t e;
     fido_cbor_enc_init(&e, out, out_max);
-    // FIVE pairs follow — the CTAP2 COSE_Key layout for EC2/ES256, as
-    // mandated by the CTAP 2.3 spec (getPublicKey: "1 (kty)=2, 3 (alg),
-    // -1 (crv)=1, -2 (x), -3 (y)"), used by Yubico's python-fido2, and
-    // required by Firefox's authenticator-rs COSEKeyVisitor (which reads
-    // 3 as alg, -1 as curve/i64, -2 as x, -3 as y). This is NOT the bare
-    // RFC 8152 §13.1 label set (kty=1, crv=3, x=-1, y=-2): that 4-entry
-    // form is what Firefox rejects with "invalid type: byte array,
-    // expected i64" (it reads our -1/x byte string where it wants the
-    // curve int). (An earlier "5-entry was rejected by Chromium" note
-    // referred to a MALFORMED 5-entry key with crv/x/y on the wrong
-    // labels, not this one.)
     fido_cbor_enc_map(&e, 5);
-    // Keys in ascending encoded-byte order (RFC 8949 canonical form):
-    // 1 (0x01), 3 (0x03), -1 (0x20), -2 (0x21), -3 (0x22).
     fido_cbor_enc_uint(&e, 1);      // kty
     fido_cbor_enc_uint(&e, 2);      //   EC2
     fido_cbor_enc_uint(&e, 3);      // alg
-    fido_cbor_enc_negint(&e, -7);   //   ES256
+    fido_cbor_enc_negint(&e, alg);  //   (use-specific)
     fido_cbor_enc_negint(&e, -1);   // crv
     fido_cbor_enc_uint(&e, 1);      //   P-256
     fido_cbor_enc_negint(&e, -2);   // x
@@ -44,7 +44,19 @@ uint32_t fido_cose_encode_es256(const uint8_t pub[64], uint8_t *out,
     if (e.overflow) {
         return 0;   // cannot happen (out_max was checked); be safe
     }
-    return e.len;   // FIDO_COSE_ES256_LEN
+    return e.len;   // min_len
+}
+
+uint32_t fido_cose_encode_es256(const uint8_t pub[64], uint8_t *out,
+                                uint32_t out_max)
+{
+    return cose_encode(pub, out, out_max, -7, FIDO_COSE_ES256_LEN);
+}
+
+uint32_t fido_cose_encode_ecdh_es256(const uint8_t pub[64], uint8_t *out,
+                                     uint32_t out_max)
+{
+    return cose_encode(pub, out, out_max, -25, FIDO_COSE_ECDH_ES256_LEN);
 }
 
 // --- ECDSA signature DER encoding (WebAuthn L3 section 6.5.5) ------------

@@ -25,24 +25,33 @@
 #   1. -DPICO_LITTLEFS_SOURCE_DIR=/path/to/local  (air-gapped / explicit)
 #   2. FetchContent from GitHub
 # ---------------------------------------------------------------------------
-if(NOT DEFINED PICO_LITTLEFS_SOURCE_DIR)
-    message(STATUS "pico-littlefs not found locally - fetching from GitHub")
-    include(FetchContent)
-    FetchContent_Populate(pico_littlefs
-                          GIT_REPOSITORY "https://github.com/bnielsen1965/pico-littlefs.git"
-                          GIT_TAG        "main"
-                          GIT_SHALLOW    TRUE)
-    set(PICO_LITTLEFS_DIR "${pico_littlefs_SOURCE_DIR}")
+# When embedded in a project that already provides pico-littlefs (e.g. the
+# pico-multipass top level, which add_subdirectory's libs/pico-littlefs before
+# this scope), the target already exists: reuse it and do NOT fetch a second
+# copy (that would create a duplicate "pico-littlefs" target). Stand up our
+# own only when the embedding project did not provide one.
+if(TARGET pico-littlefs)
+    message(STATUS "pico-littlefs: reusing the target provided by the embedding project")
 else()
-    set(PICO_LITTLEFS_DIR "${PICO_LITTLEFS_SOURCE_DIR}")
-endif()
+    if(NOT DEFINED PICO_LITTLEFS_SOURCE_DIR)
+        message(STATUS "pico-littlefs not found locally - fetching from GitHub")
+        include(FetchContent)
+        FetchContent_Populate(pico_littlefs
+                              GIT_REPOSITORY "https://github.com/bnielsen1965/pico-littlefs.git"
+                              GIT_TAG        "main"
+                              GIT_SHALLOW    TRUE)
+        set(PICO_LITTLEFS_DIR "${pico_littlefs_SOURCE_DIR}")
+    else()
+        set(PICO_LITTLEFS_DIR "${PICO_LITTLEFS_SOURCE_DIR}")
+    endif()
 
-if(EXISTS "${PICO_LITTLEFS_DIR}/CMakeLists.txt")
-    add_subdirectory("${PICO_LITTLEFS_DIR}" "${CMAKE_BINARY_DIR}/_deps/pico-littlefs-build")
-else()
-    message(FATAL_ERROR
-        "pico-littlefs not found at ${PICO_LITTLEFS_DIR}.\n"
-        "Set -DPICO_LITTLEFS_SOURCE_DIR=/path/to/pico-littlefs for air-gapped builds.")
+    if(EXISTS "${PICO_LITTLEFS_DIR}/CMakeLists.txt")
+        add_subdirectory("${PICO_LITTLEFS_DIR}" "${CMAKE_BINARY_DIR}/_deps/pico-littlefs-build")
+    else()
+        message(FATAL_ERROR
+            "pico-littlefs not found at ${PICO_LITTLEFS_DIR}.\n"
+            "Set -DPICO_LITTLEFS_SOURCE_DIR=/path/to/pico-littlefs for air-gapped builds.")
+    endif()
 endif()
 
 # ---------------------------------------------------------------------------
@@ -77,6 +86,16 @@ foreach(_dir IN LISTS _example_dirs)
         # local helpers, e.g. vault/vault_gcm.c). The pico-littlefs submodule
         # has no top-level main.c, so it is skipped by the EXISTS check above.
         file(GLOB _example_srcs "${_dir}/*.c")
+        # When embedded in the main project, the littlefs-linking examples pull
+        # in the FreeRTOS kernel + heap (via PICO_LFS_USE_FREERTOS=ON), which
+        # reference two application hooks the main firmware normally provides
+        # (src/firmware/main.c). Compile in the no-op shim so the linker is
+        # satisfied — the examples are single-task and never start the
+        # scheduler, so the hooks are never called. Standalone builds (no
+        # pico_multipass_freertos target) do not compile this file.
+        if((_name IN_LIST _pico_optiga_lfs_examples) AND TARGET pico_multipass_freertos)
+            list(APPEND _example_srcs "${CMAKE_CURRENT_SOURCE_DIR}/freertos_hooks.c")
+        endif()
         add_executable(${_name} ${_example_srcs})
         set(_example_deps pico_stdlib hardware_i2c)
         # The Infineon stack calls into the PAL (pico_optiga), and since Phase
@@ -93,6 +112,16 @@ foreach(_dir IN LISTS _example_dirs)
         # Phase 7 examples (and the read-only fs_audit) persist to littlefs.
         if(_name IN_LIST _pico_optiga_lfs_examples AND TARGET pico-littlefs)
             list(APPEND _example_deps pico-littlefs)
+            # When embedded in the main project, pico-littlefs is built with
+            # PICO_LFS_USE_FREERTOS=ON, so it references FreeRTOS kernel + heap
+            # symbols (pvPortMalloc/vPortFree, mutexes). Provide them via the
+            # project's convenience target. The examples are single-task and
+            # never start the scheduler, so the littlefs mutex is a no-op lock
+            # in that pre-scheduler mode. Standalone example builds use a
+            # non-FreeRTOS pico-littlefs and have no such target.
+            if(TARGET pico_multipass_freertos)
+                list(APPEND _example_deps pico_multipass_freertos)
+            endif()
         endif()
         # The FIDO2 example is a pure-HID USB device: it links TinyUSB's marked
         # device target (the SDK's bundled TinyUSB is 0.21.0, the same commit

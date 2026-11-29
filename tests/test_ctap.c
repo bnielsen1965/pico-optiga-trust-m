@@ -90,15 +90,15 @@ static void t_get_info_fields(void)
     CHECK(resp[0] == FIDO_CTAP2_OK);
     fido_cbor_dec_init(&d, resp + 1, (uint32_t)len - 1);
     CHECK(fido_cbor_dec_item(&d, &t, &u, NULL, NULL));
-    CHECK(t == FIDO_CBOR_MAP && u == 8);
+    CHECK(t == FIDO_CBOR_MAP && u == 11);
 
-    // 1: versions ["FIDO_2_0"]
+    // 1: versions ["FIDO_2_1"]
     CHECK(fido_cbor_dec_item(&d, &t, &u, NULL, NULL));
     CHECK(t == FIDO_CBOR_UINT && u == 1);
     CHECK(fido_cbor_dec_item(&d, &t, &u, NULL, NULL));
     CHECK(t == FIDO_CBOR_ARRAY && u == 1);
     CHECK(fido_cbor_dec_item(&d, &t, &u, &data, &dlen));
-    CHECK(t == FIDO_CBOR_TEXT && dlen == 8 && 0 == memcmp(data, "FIDO_2_0", 8));
+    CHECK(t == FIDO_CBOR_TEXT && dlen == 8 && 0 == memcmp(data, "FIDO_2_1", 8));
 
     // 3: aaguid
     CHECK(fido_cbor_dec_item(&d, &t, &u, NULL, NULL));
@@ -107,11 +107,14 @@ static void t_get_info_fields(void)
     CHECK(t == FIDO_CBOR_BYTES && dlen == 16);
     CHECK(0 == memcmp(data, s_aaguid, 16));
 
-    // 4: options {"rk": true, "up": true}
+    // 4: options {"rk": true, "up": true, "clientPin": false,
+    //            "pinUvAuthToken": true, "makeCredUvNotRqd": true}
+    // (clientPin is dynamic; false here because the test context installs
+    // no pin store, so fido_pin_pin_set() reports no PIN).
     CHECK(fido_cbor_dec_item(&d, &t, &u, NULL, NULL));
     CHECK(t == FIDO_CBOR_UINT && u == 4);
     CHECK(fido_cbor_dec_item(&d, &t, &u, NULL, NULL));
-    CHECK(t == FIDO_CBOR_MAP && u == 2);
+    CHECK(t == FIDO_CBOR_MAP && u == 5);
     CHECK(fido_cbor_dec_item(&d, &t, &u, &data, &dlen));
     CHECK(t == FIDO_CBOR_TEXT && dlen == 2 && 0 == memcmp(data, "rk", 2));
     CHECK(fido_cbor_dec_item(&d, &t, &u, NULL, NULL));
@@ -120,12 +123,35 @@ static void t_get_info_fields(void)
     CHECK(t == FIDO_CBOR_TEXT && dlen == 2 && 0 == memcmp(data, "up", 2));
     CHECK(fido_cbor_dec_item(&d, &t, &u, NULL, NULL));
     CHECK(t == FIDO_CBOR_BOOL && u == 1);
+    CHECK(fido_cbor_dec_item(&d, &t, &u, &data, &dlen));
+    CHECK(t == FIDO_CBOR_TEXT && dlen == 9
+          && 0 == memcmp(data, "clientPin", 9));
+    CHECK(fido_cbor_dec_item(&d, &t, &u, NULL, NULL));
+    CHECK(t == FIDO_CBOR_BOOL && u == 0);   // no PIN set in this context
+    CHECK(fido_cbor_dec_item(&d, &t, &u, &data, &dlen));
+    CHECK(t == FIDO_CBOR_TEXT && dlen == 14
+          && 0 == memcmp(data, "pinUvAuthToken", 14));
+    CHECK(fido_cbor_dec_item(&d, &t, &u, NULL, NULL));
+    CHECK(t == FIDO_CBOR_BOOL && u == 1);
+    CHECK(fido_cbor_dec_item(&d, &t, &u, &data, &dlen));
+    CHECK(t == FIDO_CBOR_TEXT && dlen == 16
+          && 0 == memcmp(data, "makeCredUvNotRqd", 16));
+    CHECK(fido_cbor_dec_item(&d, &t, &u, NULL, NULL));
+    CHECK(t == FIDO_CBOR_BOOL && u == 1);
 
     // 5: maxMsgSize 256
     CHECK(fido_cbor_dec_item(&d, &t, &u, NULL, NULL));
     CHECK(t == FIDO_CBOR_UINT && u == 5);
     CHECK(fido_cbor_dec_item(&d, &t, &u, NULL, NULL));
     CHECK(t == FIDO_CBOR_UINT && u == 256);
+
+    // 6: pinUvAuthProtocols [2]
+    CHECK(fido_cbor_dec_item(&d, &t, &u, NULL, NULL));
+    CHECK(t == FIDO_CBOR_UINT && u == 6);
+    CHECK(fido_cbor_dec_item(&d, &t, &u, NULL, NULL));
+    CHECK(t == FIDO_CBOR_ARRAY && u == 1);
+    CHECK(fido_cbor_dec_item(&d, &t, &u, NULL, NULL));
+    CHECK(t == FIDO_CBOR_UINT && u == 2);
 
     // 7: maxCredentialCountInList 128
     CHECK(fido_cbor_dec_item(&d, &t, &u, NULL, NULL));
@@ -166,16 +192,31 @@ static void t_get_info_fields(void)
     CHECK(t == FIDO_CBOR_TEXT && dlen == 10
           && 0 == memcmp(data, "public-key", 10));
 
+    // 0x0D: minPINLength 4
+    CHECK(fido_cbor_dec_item(&d, &t, &u, NULL, NULL));
+    CHECK(t == FIDO_CBOR_UINT && u == 0x0D);
+    CHECK(fido_cbor_dec_item(&d, &t, &u, NULL, NULL));
+    CHECK(t == FIDO_CBOR_UINT && u == 4);
+
+    // 0x24: remainingDiscoverableCredentials — the 128-record capacity minus
+    // the records stored (none in this fresh context, so the full 128).
+    CHECK(fido_cbor_dec_item(&d, &t, &u, NULL, NULL));
+    CHECK(t == FIDO_CBOR_UINT && u == 0x24);
+    CHECK(fido_cbor_dec_item(&d, &t, &u, NULL, NULL));
+    CHECK(t == FIDO_CBOR_UINT && u == 128);
+
     // exactly consumed — no trailing bytes
     CHECK(d.p == d.end);
 }
 
 // The full response pinned byte for byte (hand-computed, cross-checked
-// against an independent CBOR walk). 81 payload bytes — the 0x00 CTAP
-// status byte (CTAP 2.3 PS §11.2.9.1.2) followed by the 80-byte CBOR
+// against an independent CBOR walk). 135 payload bytes — the 0x00 CTAP
+// status byte (CTAP 2.3 PS §11.2.9.1.2) followed by the 134-byte CBOR
 // map with the CTAP 2.1+ GET_INFO key numbers (see handle_get_info for
 // the key-numbering rationale — this is the table Firefox's
-// AuthenticatorInfo deserializer and every shipping device parse).
+// AuthenticatorInfo deserializer and every shipping device parse). The
+// 0x24 key is 36 > 23, so it is a 2-byte CBOR uint (0x18 0x24), unlike the
+// single-byte keys 0x01..0x0D.
 static void t_get_info_bytes(void)
 {
     uint8_t req[64];
@@ -185,20 +226,25 @@ static void t_get_info_bytes(void)
 
     static const uint8_t expected[] = {
         0x00,                         // CTAP status (success)
-        0xA8,                         // map(8)
+        0xAB,                         // map(11)
         0x01,                         //   1: versions
             0x81, 0x68,
-            0x46, 0x49, 0x44, 0x4F, 0x5F, 0x32, 0x5F, 0x30,   // "FIDO_2_0"
+            0x46, 0x49, 0x44, 0x4F, 0x5F, 0x32, 0x5F, 0x31,   // "FIDO_2_1"
         0x03,                         //   3: aaguid
             0x50,                     //   bytes(16)
             0x65, 0xF5, 0x10, 0x7F, 0x31, 0xA6, 0x47, 0x85,
             0x93, 0x01, 0x67, 0x88, 0xE1, 0x0E, 0xC7, 0x76,
         0x04,                         //   4: options
-            0xA2,
+            0xA5,                     //   map(5)
             0x62, 0x72, 0x6B, 0xF5,   //   "rk": true
             0x62, 0x75, 0x70, 0xF5,   //   "up": true
+            0x69, 0x63, 0x6C, 0x69, 0x65, 0x6E, 0x74, 0x50, 0x69, 0x6E, 0xF4,  // "clientPin": false
+            0x6E, 0x70, 0x69, 0x6E, 0x55, 0x76, 0x41, 0x75, 0x74, 0x68, 0x54, 0x6F, 0x6B, 0x65, 0x6E, 0xF5,  // "pinUvAuthToken": true
+            0x70, 0x6D, 0x61, 0x6B, 0x65, 0x43, 0x72, 0x65, 0x64, 0x55, 0x76, 0x4E, 0x6F, 0x74, 0x52, 0x71, 0x64, 0xF5,  // "makeCredUvNotRqd": true
         0x05,                         //   5: maxMsgSize
             0x19, 0x01, 0x00,         //   256
+        0x06,                         //   6: pinUvAuthProtocols
+            0x81, 0x02,               //   [2]
         0x07,                         //   7: maxCredentialCountInList
             0x18, 0x80,               //   128
         0x08,                         //   8: maxCredentialIdLength
@@ -214,6 +260,11 @@ static void t_get_info_bytes(void)
             0x6A,                     //   "public-key"
             0x70, 0x75, 0x62, 0x6C, 0x69, 0x63,
             0x2D, 0x6B, 0x65, 0x79,
+        0x0D,                         //   0x0D: minPINLength
+            0x04,                     //   4
+        0x18, 0x24,                   //   0x24: remainingDiscoverableCredentials
+                                      //   (key 36 > 23 -> 2-byte CBOR uint)
+            0x18, 0x80,               //   128 (capacity; 0 stored in this ctx)
     };
 
     CHECK(len == sizeof expected);
@@ -274,10 +325,10 @@ static void t_header(void)
     }
     {   // a bare command byte is well-formed
         uint8_t m[1] = { FIDO_CTAP_INS_GET_INFO };
-        uint8_t big[128];   // the response needs 81 bytes (status + map)
+        uint8_t big[160];   // the response needs 135 bytes (status + map)
         len = dispatch(m, sizeof m, big, sizeof big);
-        CHECK(big[0] == 0x00 && big[1] == 0xA8 && len > 1);
-        // 0x00 status + CBOR map(8)
+        CHECK(big[0] == 0x00 && big[1] == 0xAB && len > 1);
+        // 0x00 status + CBOR map(11)
     }
     {   // parameters must be ONE complete CBOR item: a valid map plus a
         // stray byte is not
@@ -315,13 +366,14 @@ static void t_unimplemented(void)
     uint32_t len;
     const uint8_t dummy[2] = { 0x01, 0x02 };
 
-    // Every command code the device does not implement — CLIENT_PIN
-    // (no PIN support is advertised), the reserved gaps and the vendor
-    // range — answers CTAP1_ERR_INVALID_COMMAND (the spec's MUST).
+    // Every command code the device does not implement — the reserved
+    // gaps and the vendor range — answers CTAP1_ERR_INVALID_COMMAND
+    // (the spec's MUST). CLIENT_PIN (0x06) is implemented (fido_pin.c)
+    // and is covered by test_pin.c; the reserved gaps and vendor range
+    // remain unimplemented.
     const uint8_t inss[] = {
         0x00,   // not a command code at all
         0x03,   // (reserved gap)
-        FIDO_CTAP_INS_CLIENT_PIN,           // never — no PIN
         0x05,   // (reserved gap)
         0x40,   // vendor range start
         0xBF,   // vendor range end
@@ -497,6 +549,80 @@ static void mc_reset(void)
     s_counter           = 0x01020304;
 }
 
+// --- the clientPin gate (phase 4) test backend --------------------------------
+// A deterministic token HMAC: mac[i] = token[i] ^ cdh[i]. Real
+// HMAC-SHA-256 correctness is covered in test_pin.c; here only the
+// dispatch layer's match/mismatch, permission and RP-scope logic is
+// under test.
+static uint8_t s_puap[32];    // the pinUvAuthParam the builders emit
+
+static int fake_pin_hmac(void *dev, const uint8_t key[32], const uint8_t *msg,
+                         uint32_t len, uint8_t mac[32])
+{
+    (void)dev;
+    (void)len;
+    for (uint32_t i = 0; i < 32; i++) {
+        mac[i] = (uint8_t)(key[i] ^ msg[i]);
+    }
+    return 0;
+}
+
+// Install a live clientPin token (MC|GA, no RP scope) on ctx and make
+// s_puap the authenticate(token, s_cdh) the builders emit. `corrupt`
+// flips one param byte (a bad MAC).
+static void pin_install_live(fido_ctap_ctx_t *ctx, int corrupt)
+{
+    for (int i = 0; i < 32; i++) {
+        ctx->pin.token[i] = (uint8_t)(0x50 + i);
+        s_puap[i] = (uint8_t)(ctx->pin.token[i] ^ s_cdh[i]);
+    }
+    if (corrupt) {
+        s_puap[0] ^= 0xFF;
+    }
+    ctx->pin.ops.hmac = fake_pin_hmac;
+    ctx->pin.ops.dev  = NULL;
+    ctx->pin.token_valid = true;
+    ctx->pin.token_perm  = FIDO_PIN_PERM_MC | FIDO_PIN_PERM_GA;
+    ctx->pin.token_has_rp = false;
+}
+
+// The authData flags byte (authData[32]) from a mc/ga success response:
+// key 2 of the response map is the authData byte string.
+static bool resp_authdata_flags(const uint8_t *resp, uint32_t resp_len,
+                                uint8_t *out_flags)
+{
+    fido_cbor_dec_t d;
+    fido_cbor_type_t t;
+    uint64_t u;
+    uint64_t npairs;
+    const uint8_t *data = NULL;
+    uint32_t dlen = 0;
+
+    fido_cbor_dec_init(&d, resp + 1, resp_len - 1);
+    if (!fido_cbor_dec_item(&d, &t, &u, NULL, NULL) || FIDO_CBOR_MAP != t) {
+        return false;
+    }
+    npairs = u;   // the key decode below overwrites u
+    for (uint64_t i = 0; i < npairs; i++) {
+        if (!fido_cbor_dec_item(&d, &t, &u, NULL, NULL) ||
+            FIDO_CBOR_UINT != t) {
+            return false;
+        }
+        if (2 == u) {
+            if (!fido_cbor_dec_item(&d, &t, &u, &data, &dlen) ||
+                FIDO_CBOR_BYTES != t || dlen < 33) {
+                return false;
+            }
+            *out_flags = data[32];
+            return true;
+        }
+        if (!fido_cbor_dec_skip(&d)) {
+            return false;
+        }
+    }
+    return false;
+}
+
 // The request builder: a makeCredential map with any field omitted,
 // mistyped or oversize (all-zero opts = the canonical valid request).
 // Returns the total length, command byte first.
@@ -517,7 +643,13 @@ typedef struct {
     int opt_up;      // options "up": true (not a CTAP2.0 option)
     int opt_uv;      // options "uv": true
     int opt_rk;      // options "rk": true
-    int pin;         // pinUvAuthToken (key 6)
+    int pin;         // pinUvAuthToken (key 6), 16 bytes (a type/length
+                     // the 0.16.1 path rejects)
+    int ext;         // extensions (key 6) = {"hmac-secret": false}, a valid
+                     // v2.1 map that must be SKIPPED (not rejected)
+    int puap32;      // pinUvAuthParam (key 8) = s_puap (32 bytes, clientPin)
+    int puap0;       // pinUvAuthParam (key 8) = empty (clientPin: absent)
+    int puap_proto;  // pinUvAuthProtocol (key 9) = 2
     int ent;         // enterpriseAttestation (key 10) = 1
     int excl;        // an excludeList (key 5) with one entry: s_excl_id
     int trailing;    // one stray byte after the map
@@ -526,7 +658,8 @@ typedef struct {
 static uint32_t build_mc(uint8_t *buf, uint32_t cap, const mc_opts_t *o)
 {
     const int nkeys = (!o->no_cdh) + (!o->no_rp) + (!o->no_user) +
-                      (!o->no_pkcp) + o->excl + o->pin +
+                      (!o->no_pkcp) + o->excl + o->pin + o->ext +
+                      o->puap32 + o->puap0 + o->puap_proto +
                       (o->opt_up || o->opt_uv || o->opt_rk) + o->ent;
 
     buf[0] = FIDO_CTAP_INS_MAKE_CREDENTIAL;
@@ -614,6 +747,20 @@ static uint32_t build_mc(uint8_t *buf, uint32_t cap, const mc_opts_t *o)
         fido_cbor_enc_uint(&e, 6);
         fido_cbor_enc_bytes(&e, s_cdh, 16);
     }
+    if (o->ext) {
+        fido_cbor_enc_uint(&e, 6);   // extensions (v2.1 map)
+        fido_cbor_enc_map(&e, 1);
+        fido_cbor_enc_text(&e, "hmac-secret");
+        fido_cbor_enc_bool(&e, false);
+    }
+    if (o->puap32) {
+        fido_cbor_enc_uint(&e, 8);   // pinUvAuthParam (CTAP v2.1 makeCred)
+        fido_cbor_enc_bytes(&e, s_puap, 32);
+    }
+    if (o->puap0) {
+        fido_cbor_enc_uint(&e, 8);   // pinUvAuthParam (CTAP v2.1 makeCred)
+        fido_cbor_enc_bytes(&e, s_puap, 0);
+    }
     if (o->opt_up || o->opt_uv || o->opt_rk) {
         fido_cbor_enc_uint(&e, 7);
         fido_cbor_enc_map(&e, (uint32_t)(o->opt_up + o->opt_uv + o->opt_rk));
@@ -629,6 +776,10 @@ static uint32_t build_mc(uint8_t *buf, uint32_t cap, const mc_opts_t *o)
             fido_cbor_enc_text(&e, "up");
             fido_cbor_enc_bool(&e, true);
         }
+    }
+    if (o->puap_proto) {
+        fido_cbor_enc_uint(&e, 9);
+        fido_cbor_enc_uint(&e, 2);
     }
     if (o->ent) {
         fido_cbor_enc_uint(&e, 0x0A);
@@ -1560,9 +1711,12 @@ typedef struct {
     int opt_rk;        // options "rk": true
     int opt_up_false;  // options "up": false
     int opt_unknown;   // options "foo": true (must be ignored)
-    int pin;           // pinUvAuthParam (key 6), no protocol
+    int pin;           // pinUvAuthParam (key 6), 16 bytes, no protocol
     int pin_map;       // pinUvAuthParam as a map (a type error)
     int pin_proto;     // pinUvAuthProtocol (key 7)
+    int puap32;        // pinUvAuthParam (key 6) = s_puap (32 bytes,
+                       // clientPin)
+    int puap0;         // pinUvAuthParam (key 6) = empty (clientPin: absent)
     int extra;         // key 9 (a 2.1+ extra) = 1 (must be ignored)
     int trailing;      // one stray byte after the map
     int not_map;       // the top level is an array, not a map
@@ -1575,7 +1729,8 @@ static uint32_t build_ga(uint8_t *buf, uint32_t cap, const ga_opts_t *o)
                        o->allow_text_id) +
                       (o->opt_uv || o->opt_rk || o->opt_up_false ||
                        o->opt_unknown) +
-                      (o->pin || o->pin_map) + o->pin_proto + o->extra;
+                      (o->pin || o->pin_map) + o->pin_proto +
+                      o->puap32 + o->puap0 + o->extra;
 
     buf[0] = FIDO_CTAP_INS_GET_ASSERTION;
     fido_cbor_enc_t e;
@@ -1658,6 +1813,14 @@ static uint32_t build_ga(uint8_t *buf, uint32_t cap, const ga_opts_t *o)
             } else {
                 fido_cbor_enc_bytes(&e, s_cdh, 16);
             }
+        }
+        if (o->puap32) {
+            fido_cbor_enc_uint(&e, 6);
+            fido_cbor_enc_bytes(&e, s_puap, 32);
+        }
+        if (o->puap0) {
+            fido_cbor_enc_uint(&e, 6);
+            fido_cbor_enc_bytes(&e, s_puap, 0);
         }
         if (o->pin_proto) {
             fido_cbor_enc_uint(&e, 7);
@@ -1783,6 +1946,47 @@ static void t_ga_allowlist(void)
         build_bare(g, FIDO_CTAP_INS_GET_NEXT_ASSERTION, 0);
     const uint32_t gl = mc_dispatch(&ctx, g, gn, resp, sizeof resp);
     CHECK(resp[0] == FIDO_CTAP2_ERR_NOT_ALLOWED && gl == 1);
+}
+
+// Regression (multi-credential auth): an allowList credential stored in a
+// high slot must be found. The getAssertion match-mask has overflowed twice:
+// a `uint8_t` (8 bits) dropped slots 8-31, and a `uint32_t` (32 bits) would
+// drop slots 32-127 — each time making the credential invisible and
+// getAssertion return NO_CREDENTIALS ("works with a few creds, breaks past
+// 8"). The mask is now a byte array sized to FIDO_CRED_MAX, so it scales to
+// any capacity. This seeds the target at slot 8 (guards the uint8_t
+// regression) AND slot 40 (guards a uint32_t regression) — both must resolve.
+static void t_ga_allowlist_high_slot(void)
+{
+    // target = the store slot we place the allowList target in.
+    for (int target = 8; target <= 40; target += 32) {
+        fido_ctap_ctx_t ctx;
+        mc_install(&ctx);
+        mc_reset();
+        // `target` filler residents (slots 0..target-1) push the allowList
+        // target (s_cred_a) into slot `target`.
+        for (int i = 0; i < target; i++) {
+            uint8_t cid[32];
+            memset(cid, (uint8_t)(i + 1), sizeof cid);   // all-bytes = i+1
+            seed_credential(&ctx, i, cid);
+        }
+        seed_credential(&ctx, target, s_cred_a);   // the allowList target
+
+        uint8_t req[512];
+        uint8_t resp[FIDO_CTAP_GA_RESP_MAX];
+        uint32_t tlen = 0;
+        const ga_opts_t o = { .allow = 1 };   // allowList names s_cred_a
+        const uint32_t n = build_ga(req, sizeof req, &o);
+
+        // The locate step must succeed (NOT NO_CREDENTIALS) for a present
+        // credential in a high slot; the response is byte-identical to the
+        // low-slot allowList KAT (the slot index never reaches the wire).
+        CHECK(0 == mc_dispatch(&ctx, req, n, resp, sizeof resp));
+        ctx.user_present = true;
+        CHECK(1 == fido_ctap_tick(&ctx, false, resp, sizeof resp, &tlen));
+        CHECK(tlen == sizeof s_ga_allow_resp);
+        CHECK(0 == memcmp(resp, s_ga_allow_resp, sizeof s_ga_allow_resp));
+    }
 }
 
 // Two-credential resident enumeration: first the newer credential with
@@ -2396,6 +2600,239 @@ static void t_dispatch_truncated(void)
     }
 }
 
+// --- the clientPin gate (phase 4): mc/ga pinUvAuthParam -----------------------
+
+// MC, gate OFF: a 32-byte pinUvAuthParam (key 8) is IGNORED exactly as
+// 0.16.1 did (v2.0's `largeBlobKey` slot, no "lbk" support) — the
+// makeCredential proceeds as a normal no-PIN request, even with a valid
+// live token installed.
+static void t_pin_mc_off(void)
+{
+    fido_ctap_ctx_t ctx;
+    mc_install(&ctx);
+    mc_reset();
+    pin_install_live(&ctx, 0);
+    CHECK(!ctx.client_pin_live);
+
+    uint8_t req[512], resp[FIDO_CTAP_MC_RESP_MAX];
+    const uint32_t n =
+        build_mc(req, sizeof req, &(mc_opts_t){ .puap32 = 1 });
+    CHECK(0 == mc_dispatch(&ctx, req, n, resp, sizeof resp));
+    CHECK(fido_ctap_pending(&ctx));
+    ctx.user_present = true;
+    uint32_t tlen = 0;
+    CHECK(1 == fido_ctap_tick(&ctx, false, resp, sizeof resp, &tlen));
+    uint8_t flags = 0;
+    CHECK(resp_authdata_flags(resp, tlen, &flags));
+    CHECK(0x41 == flags);   // UP|AT, no UV
+}
+
+// MC, gate ON: a full Chrome-shaped request — an `extensions` map at
+// key 6 (skipped), a valid pinUvAuthParam at key 8, and the protocol at
+// key 9 — defers (UP) and the authData carries UV (0x41 | 0x04 = 0x45).
+static void t_pin_mc_on_valid(void)
+{
+    fido_ctap_ctx_t ctx;
+    mc_install(&ctx);
+    mc_reset();
+    pin_install_live(&ctx, 0);
+    ctx.client_pin_live = true;
+
+    uint8_t req[512], resp[FIDO_CTAP_MC_RESP_MAX];
+    const uint32_t n = build_mc(req, sizeof req,
+                                &(mc_opts_t){ .ext = 1, .puap32 = 1,
+                                              .puap_proto = 1 });
+    CHECK(0 == mc_dispatch(&ctx, req, n, resp, sizeof resp));
+    CHECK(fido_ctap_pending(&ctx));
+    ctx.user_present = true;
+    uint32_t tlen = 0;
+    CHECK(1 == fido_ctap_tick(&ctx, false, resp, sizeof resp, &tlen));
+    uint8_t flags = 0;
+    CHECK(resp_authdata_flags(resp, tlen, &flags));
+    CHECK(0x45 == flags);   // UP|UV|AT
+}
+
+// MC, gate ON: a corrupted param is answered PIN_AUTH_INVALID at
+// dispatch (before any UP wait).
+static void t_pin_mc_on_invalid(void)
+{
+    fido_ctap_ctx_t ctx;
+    mc_install(&ctx);
+    mc_reset();
+    pin_install_live(&ctx, 1);
+    ctx.client_pin_live = true;
+
+    uint8_t req[512], resp[FIDO_CTAP_MC_RESP_MAX];
+    const uint32_t n =
+        build_mc(req, sizeof req, &(mc_opts_t){ .puap32 = 1 });
+    const uint32_t len = mc_dispatch(&ctx, req, n, resp, sizeof resp);
+    CHECK(len == 1 && resp[0] == FIDO_CTAP2_ERR_PIN_AUTH_INVALID);
+    CHECK(!fido_ctap_pending(&ctx));
+}
+
+// MC, gate ON: a zero-length param is ABSENT (success, no UV bit), and
+// the "uv" option without a param is still UNSUPPORTED_OPTION.
+static void t_pin_mc_on_absent(void)
+{
+    fido_ctap_ctx_t ctx;
+    mc_install(&ctx);
+    mc_reset();
+    pin_install_live(&ctx, 0);
+    ctx.client_pin_live = true;
+
+    uint8_t req[512], resp[FIDO_CTAP_MC_RESP_MAX];
+    uint32_t tlen = 0;
+    uint8_t flags = 0;
+
+    const uint32_t n =
+        build_mc(req, sizeof req, &(mc_opts_t){ .puap0 = 1 });
+    CHECK(0 == mc_dispatch(&ctx, req, n, resp, sizeof resp));
+    ctx.user_present = true;
+    CHECK(1 == fido_ctap_tick(&ctx, false, resp, sizeof resp, &tlen));
+    CHECK(resp_authdata_flags(resp, tlen, &flags));
+    CHECK(0x41 == flags);   // UP|AT, no UV
+
+    mc_install(&ctx);
+    mc_reset();
+    pin_install_live(&ctx, 0);
+    ctx.client_pin_live = true;
+    const uint32_t n2 =
+        build_mc(req, sizeof req, &(mc_opts_t){ .opt_uv = 1 });
+    const uint32_t len = mc_dispatch(&ctx, req, n2, resp, sizeof resp);
+    CHECK(len == 1 && resp[0] == FIDO_CTAP2_ERR_UNSUPPORTED_OPTION);
+    CHECK(!fido_ctap_pending(&ctx));
+}
+
+// MC, gate ON: a valid param takes precedence over the "uv" option
+// (the option's UNSUPPORTED_OPTION does not fire).
+static void t_pin_mc_on_precedence(void)
+{
+    fido_ctap_ctx_t ctx;
+    mc_install(&ctx);
+    mc_reset();
+    pin_install_live(&ctx, 0);
+    ctx.client_pin_live = true;
+
+    uint8_t req[512], resp[FIDO_CTAP_MC_RESP_MAX];
+    const uint32_t n = build_mc(req, sizeof req,
+                                &(mc_opts_t){ .puap32 = 1, .opt_uv = 1 });
+    CHECK(0 == mc_dispatch(&ctx, req, n, resp, sizeof resp));
+    CHECK(fido_ctap_pending(&ctx));
+    ctx.user_present = true;
+    uint32_t tlen = 0;
+    CHECK(1 == fido_ctap_tick(&ctx, false, resp, sizeof resp, &tlen));
+    uint8_t flags = 0;
+    CHECK(resp_authdata_flags(resp, tlen, &flags));
+    CHECK(0x45 == flags);   // UP|UV|AT
+}
+
+// GA, gate OFF: a 32-byte param is rejected exactly as 0.16.1 did
+// (MISSING_PARAMETER: a param with no protocol).
+static void t_pin_ga_off(void)
+{
+    fido_ctap_ctx_t ctx;
+    mc_install(&ctx);
+    mc_reset();
+    seed_credential(&ctx, 0, s_cred_a);
+    pin_install_live(&ctx, 0);
+    CHECK(!ctx.client_pin_live);
+
+    uint8_t req[512], resp[FIDO_CTAP_GA_RESP_MAX];
+    const uint32_t n =
+        build_ga(req, sizeof req, &(ga_opts_t){ .puap32 = 1 });
+    const uint32_t len = mc_dispatch(&ctx, req, n, resp, sizeof resp);
+    CHECK(len == 1 && resp[0] == FIDO_CTAP2_ERR_MISSING_PARAMETER);
+    CHECK(!fido_ctap_pending(&ctx));
+}
+
+// GA, gate ON: a valid param defers (UP) and the authData carries UV
+// (0x01 | 0x04 = 0x05).
+static void t_pin_ga_on_valid(void)
+{
+    fido_ctap_ctx_t ctx;
+    mc_install(&ctx);
+    mc_reset();
+    seed_credential(&ctx, 0, s_cred_a);
+    pin_install_live(&ctx, 0);
+    ctx.client_pin_live = true;
+
+    uint8_t req[512], resp[FIDO_CTAP_GA_RESP_MAX];
+    const uint32_t n =
+        build_ga(req, sizeof req, &(ga_opts_t){ .puap32 = 1 });
+    CHECK(0 == mc_dispatch(&ctx, req, n, resp, sizeof resp));
+    CHECK(fido_ctap_pending(&ctx));
+    ctx.user_present = true;
+    uint32_t tlen = 0;
+    CHECK(1 == fido_ctap_tick(&ctx, false, resp, sizeof resp, &tlen));
+    uint8_t flags = 0;
+    CHECK(resp_authdata_flags(resp, tlen, &flags));
+    CHECK(0x05 == flags);   // UP|UV
+}
+
+// GA, gate ON: a corrupted param is answered PIN_AUTH_INVALID at
+// dispatch (before any UP wait).
+static void t_pin_ga_on_invalid(void)
+{
+    fido_ctap_ctx_t ctx;
+    mc_install(&ctx);
+    mc_reset();
+    seed_credential(&ctx, 0, s_cred_a);
+    pin_install_live(&ctx, 1);
+    ctx.client_pin_live = true;
+
+    uint8_t req[512], resp[FIDO_CTAP_GA_RESP_MAX];
+    const uint32_t n =
+        build_ga(req, sizeof req, &(ga_opts_t){ .puap32 = 1 });
+    const uint32_t len = mc_dispatch(&ctx, req, n, resp, sizeof resp);
+    CHECK(len == 1 && resp[0] == FIDO_CTAP2_ERR_PIN_AUTH_INVALID);
+    CHECK(!fido_ctap_pending(&ctx));
+}
+
+// GA, gate ON: a zero-length param is ABSENT (success, no UV bit).
+static void t_pin_ga_on_absent(void)
+{
+    fido_ctap_ctx_t ctx;
+    mc_install(&ctx);
+    mc_reset();
+    seed_credential(&ctx, 0, s_cred_a);
+    pin_install_live(&ctx, 0);
+    ctx.client_pin_live = true;
+
+    uint8_t req[512], resp[FIDO_CTAP_GA_RESP_MAX];
+    const uint32_t n =
+        build_ga(req, sizeof req, &(ga_opts_t){ .puap0 = 1 });
+    CHECK(0 == mc_dispatch(&ctx, req, n, resp, sizeof resp));
+    CHECK(fido_ctap_pending(&ctx));
+    ctx.user_present = true;
+    uint32_t tlen = 0;
+    CHECK(1 == fido_ctap_tick(&ctx, false, resp, sizeof resp, &tlen));
+    uint8_t flags = 0;
+    CHECK(resp_authdata_flags(resp, tlen, &flags));
+    CHECK(0x01 == flags);   // UP, no UV
+}
+
+// GA, gate ON: a valid param takes precedence over the "uv" option.
+static void t_pin_ga_on_precedence(void)
+{
+    fido_ctap_ctx_t ctx;
+    mc_install(&ctx);
+    mc_reset();
+    seed_credential(&ctx, 0, s_cred_a);
+    pin_install_live(&ctx, 0);
+    ctx.client_pin_live = true;
+
+    uint8_t req[512], resp[FIDO_CTAP_GA_RESP_MAX];
+    const uint32_t n = build_ga(req, sizeof req,
+                                &(ga_opts_t){ .puap32 = 1, .opt_uv = 1 });
+    CHECK(0 == mc_dispatch(&ctx, req, n, resp, sizeof resp));
+    CHECK(fido_ctap_pending(&ctx));
+    ctx.user_present = true;
+    uint32_t tlen = 0;
+    CHECK(1 == fido_ctap_tick(&ctx, false, resp, sizeof resp, &tlen));
+    uint8_t flags = 0;
+    CHECK(resp_authdata_flags(resp, tlen, &flags));
+    CHECK(0x05 == flags);   // UP|UV
+}
 
 int main(void)
 {
@@ -2449,6 +2886,7 @@ int main(void)
     t_ga_happy();
     t_ga_preflight();
     t_ga_allowlist();
+    t_ga_allowlist_high_slot();
     t_ga_enum();
     t_gna_standalone();
     t_ga_parse_errors();
@@ -2463,6 +2901,18 @@ int main(void)
     t_reset_late();
     t_reset_errors();
     t_dispatch_truncated();
+
+    // The clientPin gate (phase 4): the mc/ga pinUvAuthParam.
+    t_pin_mc_off();
+    t_pin_mc_on_valid();
+    t_pin_mc_on_invalid();
+    t_pin_mc_on_absent();
+    t_pin_mc_on_precedence();
+    t_pin_ga_off();
+    t_pin_ga_on_valid();
+    t_pin_ga_on_invalid();
+    t_pin_ga_on_absent();
+    t_pin_ga_on_precedence();
 
     printf("%s: %d checks, %d failures\n",
            (s_failures == 0) ? "PASS" : "FAIL", s_checks, s_failures);

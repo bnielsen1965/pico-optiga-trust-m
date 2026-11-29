@@ -32,8 +32,9 @@
 // the final response (makeCredential); signing the assertion
 // (getAssertion); or wiping the store (RESET). A getAssertion with
 // options "up": false (preflight) is served synchronously instead.
-// CLIENT_PIN (0x06) and the vendor range remain unimplemented and
-// answer CTAP1_ERR_INVALID_COMMAND.
+// CLIENT_PIN (0x06) is implemented (fido_pin.c, protocol 2 only) and
+// delegates to the ctx's fido_pin_ctx_t; the vendor range remains
+// unimplemented and answers CTAP1_ERR_INVALID_COMMAND.
 
 #pragma once
 
@@ -42,6 +43,7 @@
 
 #include "fido_cred.h"     // the credential store (the record type)
 #include "fido_ctaphid.h"  // fido2_cbor_cb_t (the handler contract)
+#include "fido_pin.h"      // the clientPin state machine (the record type)
 
 // Command codes (CTAP v2.0 §6.1 / v2.1 §8.1).
 enum {
@@ -58,6 +60,10 @@ enum {
 // Status codes (CTAP v2.1 §8.2; the v2.0 table is a subset). 0x01-0x0B
 // are shared with U2FHID; the rest are CTAP2-specific. NOT_ALLOWED
 // (0x30) is 2.1+; every other code used here exists in both tables.
+// PIN codes verified 2026-11-28 against the CTAP 2.1 PS §8.2 table and
+// libfido2 1.16.0's fido/err.h (which carries the wire values as-is):
+// 2.1 and 2.3 share the same numbers (2.3 renames PUAT_REQUIRED to
+// PIN_REQUIRED and adds 0x38 PIN_TOKEN_EXPIRED).
 enum {
     FIDO_CTAP2_OK                         = 0x00,
     FIDO_CTAP2_ERR_INVALID_COMMAND        = 0x01,  // CTAP1_ERR_INVALID_COMMAND
@@ -79,16 +85,25 @@ enum {
     FIDO_CTAP2_ERR_UNSUPPORTED_ALGORITHM  = 0x26,
     FIDO_CTAP2_ERR_OPERATION_DENIED       = 0x27,
     FIDO_CTAP2_ERR_KEY_STORE_FULL         = 0x28,
-    FIDO_CTAP2_ERR_PIN_AUTH_INVALID        = 0x2A,
     FIDO_CTAP2_ERR_UNSUPPORTED_OPTION      = 0x2B,
     FIDO_CTAP2_ERR_INVALID_OPTION          = 0x2C,
     FIDO_CTAP2_ERR_KEEPALIVE_CANCEL       = 0x2D,
     FIDO_CTAP2_ERR_NO_CREDENTIALS         = 0x2E,
     FIDO_CTAP2_ERR_USER_ACTION_TIMEOUT    = 0x2F,
     FIDO_CTAP2_ERR_NOT_ALLOWED            = 0x30,  // CTAP 2.1+ (get_next_assertion, the RESET 10-s window)
+    FIDO_CTAP2_ERR_PIN_INVALID            = 0x31,
+    FIDO_CTAP2_ERR_PIN_BLOCKED            = 0x32,
+    FIDO_CTAP2_ERR_PIN_AUTH_INVALID        = 0x33,
+    FIDO_CTAP2_ERR_PIN_AUTH_BLOCKED        = 0x34,
+    FIDO_CTAP2_ERR_PIN_NOT_SET            = 0x35,
+    FIDO_CTAP2_ERR_PUAT_REQUIRED          = 0x36,  // 2.3: PIN_REQUIRED
+    FIDO_CTAP2_ERR_PIN_POLICY_VIOLATION   = 0x37,
     FIDO_CTAP2_ERR_REQUEST_TOO_LARGE      = 0x39,
     FIDO_CTAP2_ERR_ACTION_TIMEOUT         = 0x3A,
     FIDO_CTAP2_ERR_UP_REQUIRED            = 0x3B,
+    FIDO_CTAP2_ERR_INVALID_SUBCOMMAND     = 0x3E,
+    FIDO_CTAP2_ERR_UV_INVALID             = 0x3F,
+    FIDO_CTAP2_ERR_UNAUTHORIZED_PERMISSION = 0x40,
     FIDO_CTAP2_ERR_OTHER                  = 0x7F,  // CTAP1_ERR_OTHER
 };
 
@@ -106,10 +121,10 @@ enum {
 // Longest credential ID we accept (spec: > 0 if present). Browsers
 // mint 32-64 byte IDs.
 #define FIDO_CTAP_MAX_CRED_ID_LEN   64
-// Resident-key capacity — the credential DB holds thirty-two records
-// (see FIDO_CRED_MAX); also the GET_INFO
-// remainingDiscoverableCredentials value.
-#define FIDO_CTAP_MAX_CREDENTIALS   32
+// Resident-key capacity — the credential DB holds 128 records (see
+// FIDO_CRED_MAX); the base for the GET_INFO remainingDiscoverableCredentials
+// (0x24) value (capacity minus the records currently stored).
+#define FIDO_CTAP_MAX_CREDENTIALS   128
 
 // COSE algorithm identifier for ES256 (P-256, SHA-256) — the only
 // algorithm this device supports (the OPTIGA is ECC-only).
@@ -191,6 +206,7 @@ typedef struct {
     char     display_name[FIDO_CRED_DISPLAY_NAME_MAX];
     bool     rk;        // resident key requested (overwrite semantics)
     bool     excluded;  // excludeList matched: CREDENTIAL_EXCLUDED after UP
+    bool     uv;        // a pinUvAuthParam was verified: the authData UV bit
 } fido_mc_pending_t;
 
 // A deferred (UP-waiting) getAssertion: the request hashes plus the
@@ -205,6 +221,7 @@ typedef struct {
                        // get_next_assertion follows
     uint8_t count;
     uint8_t order[FIDO_CRED_MAX];
+    bool    uv;        // a pinUvAuthParam was verified: the authData UV bit
 } fido_ga_pending_t;
 
 // The get_next_assertion enumeration state — separate from the pending
@@ -215,6 +232,7 @@ typedef struct {
     uint8_t  rp_id_hash[32];
     uint8_t  client_data_hash[32];
     bool     up;               // the UP bit of the served authData flags
+    bool     uv;               // the UV bit (a pinUvAuthParam was verified)
     uint8_t  count;
     uint8_t  next_idx;         // index into order[] of the next credential
     uint8_t  order[FIDO_CRED_MAX];
@@ -243,6 +261,21 @@ typedef struct {
 
     fido_ctap_key_ops_t keys;    // the OPTIGA (app-installed)
     fido_cred_store_t   creds;   // the resident-credential DB
+    fido_pin_ctx_t      pin;     // the clientPin state (app-installed ops)
+
+    // The clientPin gate (phase 4/5). When false (the default), the
+    // makeCredential/getAssertion pinUvAuthParam is handled exactly as in
+    // the 0.16.1 baseline (mc: ignored, ga: rejected) and GET_INFO does
+    // not advertise clientPin — every PIN-less response is byte-identical.
+    // When true, the pinUvAuthParam is verified against the live token and
+    // the authData UV bit is set on success. Flipped at phase 5.
+    bool client_pin_live;
+
+    // CTAP RESET completion: the app's FULL factory reset (filesystem
+    // erase, chip re-key + public-key cache, RAM state) — 0 on success.
+    // When NULL, RESET is the legacy soft reset (credential DB wipe +
+    // counter zero; the app's filesystem and keys are untouched).
+    int  (*factory_reset)(void);
 
     // The deferred transaction (at most one at a time).
     fido_ctap_op_t      pending_op;

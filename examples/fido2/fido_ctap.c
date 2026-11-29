@@ -3,6 +3,7 @@
 
 #include "fido_ctap.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #include "fido_cbor.h"
@@ -24,6 +25,9 @@ void fido_ctap_ctx_init(fido_ctap_ctx_t *ctx)
 {
     memset(ctx, 0, sizeof *ctx);   // user_present starts false
     memcpy(ctx->aaguid, s_aaguid, sizeof s_aaguid);
+    // The clientPin state: zeroed here; the app installs ctx->pin.ops and
+    // calls fido_pin_initialize() at power-on.
+    fido_pin_ctx_init(&ctx->pin, NULL);
 }
 
 // GET_INFO. The response map carries the members a real client needs
@@ -82,24 +86,43 @@ static void handle_get_info(const fido_ctap_ctx_t *ctx,
     // an unknown error code (0xA9) and the device is rejected.
     resp[0] = FIDO_CTAP2_OK;
     fido_cbor_enc_init(&e, resp + 1, resp_max - 1);
-    fido_cbor_enc_map(&e, 8);
+    fido_cbor_enc_map(&e, 11);
 
     fido_cbor_enc_uint(&e, 1);            // versions
     fido_cbor_enc_array(&e, 1);
-    fido_cbor_enc_text(&e, "FIDO_2_0");
+    fido_cbor_enc_text(&e, "FIDO_2_1");
 
     fido_cbor_enc_uint(&e, 3);            // aaguid
     fido_cbor_enc_bytes(&e, ctx->aaguid, sizeof ctx->aaguid);
 
     fido_cbor_enc_uint(&e, 4);            // options
-    fido_cbor_enc_map(&e, 2);
+    // Canonical sorted order (length, then bytes): rk, up, clientPin,
+    // pinUvAuthToken, makeCredUvNotRqd. clientPin is DYNAMIC (the /f2_pin
+    // "set" flag via fido_pin_pin_set): false until a PIN is set, true
+    // after — the platform uses clientPin for UV only when it is true
+    // (CTAP 2.1 §6.4). pinUvAuthToken: true advertises that UV is
+    // available via a pinUvAuthToken (the method being clientPin);
+    // makeCredUvNotRqd: true is the FIDO_2_1 feature that lets the platform
+    // create non-discoverable credentials without UV (how the device is used
+    // before a PIN is set).
+    fido_cbor_enc_map(&e, 5);
     fido_cbor_enc_text(&e, "rk");
     fido_cbor_enc_bool(&e, true);
     fido_cbor_enc_text(&e, "up");
     fido_cbor_enc_bool(&e, true);
+    fido_cbor_enc_text(&e, "clientPin");
+    fido_cbor_enc_bool(&e, fido_pin_pin_set(&ctx->pin));
+    fido_cbor_enc_text(&e, "pinUvAuthToken");
+    fido_cbor_enc_bool(&e, true);
+    fido_cbor_enc_text(&e, "makeCredUvNotRqd");
+    fido_cbor_enc_bool(&e, true);
 
     fido_cbor_enc_uint(&e, 5);            // maxMsgSize
     fido_cbor_enc_uint(&e, FIDO_CTAP_MAX_MSG_SIZE);
+
+    fido_cbor_enc_uint(&e, 6);            // pinUvAuthProtocols
+    fido_cbor_enc_array(&e, 1);
+    fido_cbor_enc_uint(&e, 2);
 
     fido_cbor_enc_uint(&e, 7);            // maxCredentialCountInList
     fido_cbor_enc_uint(&e, FIDO_CTAP_MAX_CRED_LIST);
@@ -122,9 +145,27 @@ static void handle_get_info(const fido_ctap_ctx_t *ctx,
     fido_cbor_enc_text(&e, "type");
     fido_cbor_enc_text(&e, "public-key");
 
+    fido_cbor_enc_uint(&e, 0x0D);         // minPINLength
+    fido_cbor_enc_uint(&e, FIDO_PIN_MIN_LEN);
+
+    // 0x24: remainingDiscoverableCredentials — REQUIRED for a
+    // discoverable-credential (resident-key) authenticator (CTAP 2.0/2.1
+    // §6.4). The live remaining capacity: the 128-record store minus the
+    // records currently stored. (Browsers tolerate its absence, which is why
+    // its earlier omission went unnoticed, but a strict client or a
+    // conformance check requires it.)
+    fido_cbor_enc_uint(&e, 0x24);
+    {
+        unsigned used = 0;
+        for (int i = 0; i < FIDO_CRED_MAX; i++) {
+            if (ctx->creds.present[i]) used++;
+        }
+        fido_cbor_enc_uint(&e, (uint32_t)(FIDO_CTAP_MAX_CREDENTIALS - used));
+    }
+
     if (e.overflow) {
         // Cannot happen with the transport's response buffer (the
-        // status byte + map is 81 bytes); a hostile resp_max degrades
+        // status byte + map is ~140 bytes); a hostile resp_max degrades
         // to a status-only answer instead of a partial CBOR.
         resp[0] = FIDO_CTAP2_ERR_OTHER;
         *resp_len = 1;
@@ -148,17 +189,19 @@ static void handle_get_info(const fido_ctap_ctx_t *ctx,
 //                               "icon": ...}
 //   4   pubKeyCredParams      array of map {"type": "public-key", "alg": int}
 //   5   excludeList           array of map {"id": bytes, ...}  (optional)
-//   6   pinUvAuthToken        bytes       present -> PIN_AUTH_INVALID
-//                                           (this device has no
-//                                           clientPin); a MAP here is
-//                                           the CTAP v2.2 `extensions`
-//                                           parameter (v2.2 renumbers
-//                                           the table: pinUvAuthToken
-//                                           moves to 0x08) — ignored,
-//                                           no extensions supported
+//   6   extensions            map         ignored (no extensions
+//                                           supported); a byte string
+//                                           here is not a valid
+//                                           extensions value ->
+//                                           PIN_AUTH_INVALID
 //   7   options               map text -> bool
-//   8   largeBlobKey          bytes       ignored (no "lbk" support)
-//   9   pinUvAuthProtocol     uint        ignored
+//   8   pinUvAuthParam        bytes       clientPin (phase 4)
+//   9   pinUvAuthProtocol     uint        clientPin (phase 4)
+//
+// CTAP v2.1 renumbered this table relative to v2.0: 0x06 is now
+// `extensions` (a map) and pinUvAuthParam moved from v2.0's 0x06 to
+// 0x08. getAssertion was NOT renumbered (its pinUvAuthParam stays at
+// 0x06). Modern browsers (Chrome, Firefox 2026) use the v2.1 layout.
 //   0x0A enterpriseAttestation value     nonzero/true -> UNSUPPORTED_OPTION
 //
 // The v2.0 algorithm order (spec §5.1, "When an authenticatorMakeCredential
@@ -226,6 +269,10 @@ typedef struct {
     uint16_t rp_id_len;
     bool alg_supported;
     uint8_t opt_err;          // first options error (0 = none)
+    bool has_puap;            // pinUvAuthParam present (32 bytes; client_pin_live)
+    uint8_t puap[32];         // the pinUvAuthParam (key 8)
+    bool has_puap_proto;      // pinUvAuthProtocol present (key 9)
+    uint32_t puap_proto;      // the pinUvAuthProtocol value
     const uint8_t *excl[FIDO_MC_EXCLUDE_MAX];
     uint16_t excl_len[FIDO_MC_EXCLUDE_MAX];
     uint8_t n_excl;
@@ -518,35 +565,32 @@ static uint8_t parse_make_credential(fido_ctap_ctx_t *ctx,
             }
             break;
         }
-        case 6: {   // pinUvAuthToken (v2.0/v2.1) / extensions (v2.2)
-            // The VALUE'S TYPE decides which parameter this is: in
-            // CTAP v2.0/v2.1, 0x06 is pinUvAuthToken (a byte string);
-            // in CTAP v2.2 the table is renumbered and 0x06 is
-            // `extensions` (a map of extension id -> input), which
-            // modern browsers send unconditionally (Firefox 2026 sent
-            // {"hmac-secret": false} to this FIDO_2_0 device, and the blanket
-            // PIN_AUTH_INVALID failed the
+        case 6: {   // extensions (CTAP v2.1 map) — no extensions supported
+            // In CTAP v2.1, 0x06 is the `extensions` parameter (a map of
+            // extension id -> input), which modern browsers send
+            // unconditionally (Firefox 2026 sent {"hmac-secret": false}
+            // to this device, and a blanket reject of it failed the
             // registration — Firefox surfaces any CTAP error there as
-            // NotAllowedError). A v2.0 authenticator ignores
-            // parameters it does not understand (v2.0 §8), so the map
-            // is skipped whole; a byte string is a real PIN token this
-            // device cannot verify (no clientPin).
-            if (!fido_cbor_dec_item(&d, &t, &u, NULL, NULL)) {
+            // NotAllowedError). No extension is supported on this device,
+            // so a map is skipped whole. A byte string here is NOT the
+            // pinUvAuthParam (that moved to 0x08 in v2.1) and is not a
+            // valid extensions value -> PIN_AUTH_INVALID (the 0.16.1
+            // baseline).
+            if (!fido_cbor_dec_item(&d, &t, &u, &data, &dlen)) {
                 return FIDO_CTAP2_ERR_INVALID_CBOR;
             }
-            if (FIDO_CBOR_BYTES == t) {
-                return FIDO_CTAP2_ERR_PIN_AUTH_INVALID;
-            }
             if (FIDO_CBOR_MAP == t) {
-                // The v2.2 `extensions` parameter: no extension is
-                // supported on this device — ignore it. The header was
-                // consumed above, so skip its `u` key/value pairs.
+                // The `extensions` parameter: no extension is supported
+                // on this device — ignore it. The header was consumed
+                // above, so skip its `u` key/value pairs.
                 for (uint64_t j = 0; j < u; j++) {
                     if (!fido_cbor_dec_skip(&d) ||
                         !fido_cbor_dec_skip(&d)) {
                         return FIDO_CTAP2_ERR_INVALID_CBOR;
                     }
                 }
+            } else if (FIDO_CBOR_BYTES == t) {
+                return FIDO_CTAP2_ERR_PIN_AUTH_INVALID;   // 0.16.1
             } else {
                 return FIDO_CTAP2_ERR_CBOR_UNEXPECTED_TYPE;
             }
@@ -601,10 +645,44 @@ static uint8_t parse_make_credential(fido_ctap_ctx_t *ctx,
             }
             break;
         }
-        case 8:   // largeBlobKey
-        case 9:   // pinUvAuthProtocol
-            if (!fido_cbor_dec_skip(&d)) {
-                return FIDO_CTAP2_ERR_INVALID_CBOR;
+        case 8: {   // pinUvAuthParam (bytes) — clientPin (phase 4)
+            // In CTAP v2.1 the makeCredential pinUvAuthParam lives at 0x08
+            // (v2.0's 0x06 moved here when 0x06 became `extensions`). With
+            // clientPin live it is captured for verification; a zero-length
+            // value = absent. Otherwise (the 0.16.1 baseline, v2.0's
+            // `largeBlobKey` slot with no "lbk" support) it is ignored.
+            if (ctx->client_pin_live) {
+                if (!fido_cbor_dec_item(&d, &t, &u, &data, &dlen)) {
+                    return FIDO_CTAP2_ERR_INVALID_CBOR;
+                }
+                if (FIDO_CBOR_BYTES != t) {
+                    return FIDO_CTAP2_ERR_CBOR_UNEXPECTED_TYPE;
+                }
+                if (0 == dlen) {
+                    break;    // zero-length = absent (CTAP2 §6.1)
+                }
+                if (32 != dlen) {
+                    return FIDO_CTAP2_ERR_INVALID_PARAMETER;
+                }
+                memcpy(m.puap, data, 32);
+                m.has_puap = true;
+            } else if (!fido_cbor_dec_skip(&d)) {
+                return FIDO_CTAP2_ERR_INVALID_CBOR;   // 0.16.1: ignored
+            }
+            break;
+        }
+        case 9:   // pinUvAuthProtocol (uint) — clientPin (phase 4)
+            if (ctx->client_pin_live) {
+                if (!fido_cbor_dec_item(&d, &t, &u, NULL, NULL)) {
+                    return FIDO_CTAP2_ERR_INVALID_CBOR;
+                }
+                if (FIDO_CBOR_UINT != t) {
+                    return FIDO_CTAP2_ERR_CBOR_UNEXPECTED_TYPE;
+                }
+                m.puap_proto = (uint32_t)u;
+                m.has_puap_proto = true;
+            } else if (!fido_cbor_dec_skip(&d)) {
+                return FIDO_CTAP2_ERR_INVALID_CBOR;   // 0.16.1: ignored
             }
             break;
         case 0x0A: {   // enterpriseAttestation (v2.1; no "ep" advertised)
@@ -649,6 +727,20 @@ static uint8_t parse_make_credential(fido_ctap_ctx_t *ctx,
     // rp.id -> rpIdHash (WebAuthn §6.1: SHA-256 of the rp.id string).
     fido_sha256(m.rp_id, m.rp_id_len, m.p.rp_id_hash);
 
+    // pinUvAuthParam (phase 4): verify against the live token. Only
+    // reachable when client_pin_live (the parse captured it); a valid param
+    // sets the authData UV bit. The param takes precedence over the "uv"
+    // option, so the options check below is gated on its absence.
+    if (m.has_puap) {
+        const uint8_t v = fido_pin_verify_request(
+            &ctx->pin, m.p.client_data_hash, m.puap, FIDO_PIN_PERM_MC,
+            m.rp_id, m.rp_id_len);
+        if (0 != v) {
+            return v;
+        }
+        m.p.uv = true;
+    }
+
     // Algorithm step 1 (v2.0 §5.1): an excludeList hit is answered
     // CREDENTIAL_EXCLUDED — but AFTER a user-presence wait, "to behave
     // similarly to CTAP1/U2F authenticators" (deferred below).
@@ -672,8 +764,11 @@ static uint8_t parse_make_credential(fido_ctap_ctx_t *ctx,
         return FIDO_CTAP2_ERR_UNSUPPORTED_ALGORITHM;
     }
 
-    // Algorithm step 3 (options).
-    if (0 != m.opt_err) {
+    // Algorithm step 3 (options). A verified pinUvAuthParam takes
+    // precedence over the "uv" option (the spec treats them as mutually
+    // exclusive with the param winning), so the options error is only
+    // applied when no param was given.
+    if (!m.has_puap && 0 != m.opt_err) {
         return m.opt_err;
     }
 
@@ -779,8 +874,10 @@ typedef struct {
     const uint8_t *allow[FIDO_GA_ALLOW_MAX];
     uint16_t allow_len[FIDO_GA_ALLOW_MAX];
     uint8_t  n_allow;
-    bool     has_pin;        // key 6 present
+    bool     has_pin;        // key 6 present (the pinUvAuthParam)
+    uint8_t  puap[32];       // the pinUvAuthParam value
     bool     has_pin_proto;  // key 7 present
+    uint32_t puap_proto;     // the pinUvAuthProtocol value
     bool     uv_requested;   // an "uv": true option (spec step 4.1)
     bool     rk_seen;        // an "rk" option (spec step 4.4)
     uint8_t  opt_err;        // the options error (0 = none)
@@ -788,9 +885,12 @@ typedef struct {
 } ga_parse_t;
 
 // The full parse: 0 when the request is valid (*out filled), else the
-// CTAP2 error code.
-static uint8_t ga_parse(const uint8_t *params, uint32_t params_len,
-                        ga_parse_t *out)
+// CTAP2 error code. `ctx` supplies the clientPin gate (phase 4): when it
+// is off, a pinUvAuthParam is rejected exactly as in the 0.16.1 baseline;
+// when on, it is captured for verification (the dispatch performs the
+// verify, so the parse only rejects the off-path).
+static uint8_t ga_parse(fido_ctap_ctx_t *ctx, const uint8_t *params,
+                        uint32_t params_len, ga_parse_t *out)
 {
     memset(out, 0, sizeof *out);
     out->up = true;
@@ -950,8 +1050,18 @@ static uint8_t ga_parse(const uint8_t *params, uint32_t params_len,
             if (FIDO_CBOR_BYTES != t) {
                 return FIDO_CTAP2_ERR_CBOR_UNEXPECTED_TYPE;
             }
-            (void)dlen;
-            out->has_pin = true;
+            if (ctx->client_pin_live) {
+                if (0 == dlen) {
+                    break;    // zero-length = absent (CTAP2 §6.1)
+                }
+                if (32 != dlen) {
+                    return FIDO_CTAP2_ERR_INVALID_PARAMETER;
+                }
+                memcpy(out->puap, data, 32);
+                out->has_pin = true;
+            } else {
+                out->has_pin = true;   // 0.16.1: present -> rejected after map
+            }
             break;
         }
         case 7:   // pinUvAuthProtocol (uint) — meaningful only with key
@@ -962,6 +1072,7 @@ static uint8_t ga_parse(const uint8_t *params, uint32_t params_len,
             if (FIDO_CBOR_UINT != t) {
                 return FIDO_CTAP2_ERR_CBOR_UNEXPECTED_TYPE;
             }
+            out->puap_proto = (uint32_t)u;
             out->has_pin_proto = true;
             break;
         default:   // 8, 9 (2.1+ extras) and anything else: unknown,
@@ -981,11 +1092,13 @@ static uint8_t ga_parse(const uint8_t *params, uint32_t params_len,
         return FIDO_CTAP2_ERR_MISSING_PARAMETER;
     }
 
-    // pinUvAuthParam without clientPin (2.3 §6.2.2 step 2 — step 1 does
-    // not apply, the device supports neither pinUvAuthToken nor
-    // clientPin): a missing protocol is MISSING_PARAMETER, a
-    // present-but-unsupported protocol CTAP1_ERR_INVALID_PARAMETER.
-    if (out->has_pin) {
+    // pinUvAuthParam without clientPin (the 0.16.1 baseline, 2.3 §6.2.2
+    // step 2 — step 1 does not apply, the device supports neither
+    // pinUvAuthToken nor clientPin): a missing protocol is
+    // MISSING_PARAMETER, a present-but-unsupported protocol
+    // CTAP1_ERR_INVALID_PARAMETER. When clientPin is live (phase 4) the
+    // dispatch verifies the param instead, so this rejection is skipped.
+    if (out->has_pin && !ctx->client_pin_live) {
         return out->has_pin_proto ? FIDO_CTAP2_ERR_INVALID_PARAMETER
                                   : FIDO_CTAP2_ERR_MISSING_PARAMETER;
     }
@@ -1015,6 +1128,7 @@ static void ga_enum_begin(fido_ctap_ctx_t *ctx, const fido_ga_pending_t *ga,
     memcpy(en->rp_id_hash, ga->rp_id_hash, 32);
     memcpy(en->client_data_hash, ga->client_data_hash, 32);
     en->up        = up;
+    en->uv        = ga->uv;
     en->count     = ga->count;
     memcpy(en->order, ga->order, sizeof en->order);
     en->next_idx  = 1;
@@ -1055,7 +1169,10 @@ static int ga_assert(fido_ctap_ctx_t *ctx, const fido_ga_enum_t *en, int idx,
     uint32_t n = 0;
     memcpy(&authdata[n], en->rp_id_hash, 32);
     n += 32;
-    authdata[n++] = (uint8_t)(en->up ? 0x01 : 0x00);   // UP only
+    // UP (bit 0) plus UV (bit 2) when a pinUvAuthParam was verified
+    // (phase 4).
+    authdata[n++] =
+        (uint8_t)((en->up ? 0x01 : 0x00) | (en->uv ? 0x04 : 0x00));
     authdata[n++] = (uint8_t)(ctr >> 24);
     authdata[n++] = (uint8_t)(ctr >> 16);
     authdata[n++] = (uint8_t)(ctr >> 8);
@@ -1183,7 +1300,9 @@ static int mc_create(fido_ctap_ctx_t *ctx, uint8_t *resp, uint32_t resp_max,
     uint32_t n = 0;
     memcpy(&authdata[n], p->rp_id_hash, 32);
     n += 32;
-    authdata[n++] = 0x41;   // UP (bit 0) | AT (bit 6); no UV (no UV here)
+    // flags = UP (bit 0) | AT (bit 6), plus UV (bit 2) when a
+    // pinUvAuthParam was verified (phase 4).
+    authdata[n++] = (uint8_t)(0x41 | (p->uv ? 0x04 : 0x00));
     const uint32_t ctr =
         ctx->keys.counter ? ctx->keys.counter(ctx->keys.dev) : 0;
     authdata[n++] = (uint8_t)(ctr >> 24);
@@ -1361,21 +1480,26 @@ int fido_ctap_tick(fido_ctap_ctx_t *ctx, bool cancelled,
                          resp, resp_max, resp_len);
     }
     case FIDO_CTAP_OP_RESETTING: {
-        // Wipe the credential DB (persisted first, per record) and —
-        // in the littlefs-counter build — zero the counter (the chip's
-        // monotonic counter never resets; its hook is NULL there). The
-        // on-chip key pairs remain; the next makeCredential rebinds the
-        // slots (GenKey regenerates them).
+        // The app's full factory reset when it installs one; otherwise
+        // the legacy soft reset: wipe the credential DB (persisted
+        // first, per record) and — in the littlefs-counter build — zero
+        // the counter (the chip's monotonic counter never resets; its
+        // hook is NULL there). The on-chip key pairs remain; the next
+        // makeCredential rebinds the slots (GenKey regenerates them).
         ctx->pending_active = false;
         ctx->ga_enum.active = false;
         int err = 0;
-        for (int i = 0; i < FIDO_CRED_MAX && 0 == err; i++) {
-            if (ctx->creds.present[i]) {
-                err = fido_cred_store_erase(&ctx->creds, i);
+        if (NULL != ctx->factory_reset) {
+            err = ctx->factory_reset();
+        } else {
+            for (int i = 0; i < FIDO_CRED_MAX && 0 == err; i++) {
+                if (ctx->creds.present[i]) {
+                    err = fido_cred_store_erase(&ctx->creds, i);
+                }
             }
-        }
-        if (0 == err && NULL != ctx->keys.counter_zero) {
-            err = ctx->keys.counter_zero(ctx->keys.dev);
+            if (0 == err && NULL != ctx->keys.counter_zero) {
+                err = ctx->keys.counter_zero(ctx->keys.dev);
+            }
         }
         if (0 != err) {
             resp[0] = FIDO_CTAP2_ERR_OTHER;   // a failed reset is not a success
@@ -1433,6 +1557,21 @@ void fido_ctap_dispatch(void *vctx, const uint8_t *req, uint32_t req_len,
         handle_get_info(ctx, resp, resp_max, resp_len);
         return;
     }
+    case FIDO_CTAP_INS_CLIENT_PIN: {
+        // clientPin (2.1 §6.4): synchronous — it never defers. The clock
+        // drives the 60 s PIN_BLOCKED window and the token timers (0 when
+        // no clock hook is installed).
+        if (ctx->pending_active) {
+            resp[0] = FIDO_CTAP2_ERR_OPERATION_PENDING;
+            return;
+        }
+        const uint32_t now_ms = (NULL != ctx->keys.clock)
+                                    ? ctx->keys.clock(ctx->keys.dev)
+                                    : 0;
+        fido_pin_handle(&ctx->pin, req + 1, req_len - 1, now_ms, resp,
+                        resp_max, resp_len);
+        return;
+    }
     case FIDO_CTAP_INS_MAKE_CREDENTIAL: {
         if (ctx->pending_active) {
             // The transport serializes channels (a deferred transaction
@@ -1469,12 +1608,29 @@ void fido_ctap_dispatch(void *vctx, const uint8_t *req, uint32_t req_len,
             return;
         }
         ga_parse_t m;
-        const uint8_t err = ga_parse(req + 1, req_len - 1, &m);
+        const uint8_t err = ga_parse(ctx, req + 1, req_len - 1, &m);
         if (0 != err) {
             resp[0] = err;
             return;
         }
-        if (0 != m.opt_err) {
+
+        // pinUvAuthParam (phase 4): verify against the live token. Only
+        // reachable when client_pin_live (the parse captured it); a valid
+        // param sets the authData UV bit and takes precedence over the
+        // "uv" option, so the options check below is gated on its absence.
+        bool uv = false;
+        if (m.has_pin) {
+            const uint8_t v = fido_pin_verify_request(
+                &ctx->pin, m.cdh, m.puap, FIDO_PIN_PERM_GA, m.rp_id,
+                m.rp_id_len);
+            if (0 != v) {
+                resp[0] = v;
+                return;
+            }
+            uv = true;
+        }
+
+        if (!m.has_pin && 0 != m.opt_err) {
             resp[0] = m.opt_err;
             return;
         }
@@ -1491,20 +1647,28 @@ void fido_ctap_dispatch(void *vctx, const uint8_t *req, uint32_t req_len,
         memset(ga, 0, sizeof *ga);
         memcpy(ga->rp_id_hash, rp_id_hash, 32);
         memcpy(ga->client_data_hash, m.cdh, 32);
+        ga->uv = uv;
         ga->allow = (m.has_allow && 0 < m.n_allow);
         if (ga->allow) {
-            uint8_t found = 0;
+            // Match mask: one bit per store slot, held in a byte array sized
+            // to FIDO_CRED_MAX so it scales to any capacity. (An earlier
+            // single-integer mask was only 8 bits wide — it silently dropped
+            // slots 8-31, so any allow-list credential beyond the first 8 was
+            // invisible and getAssertion returned NO_CREDENTIALS once the
+            // store passed 8 entries, the multi-credential auth failure. The
+            // byte array removes the width limit entirely.)
+            uint8_t found[FIDO_CRED_MAX / 8 + 1] = {0};
             for (uint8_t j = 0; j < m.n_allow; j++) {
                 const int idx =
                     fido_cred_store_find_by_cred_id(&ctx->creds, rp_id_hash,
                                                     m.allow[j],
                                                     m.allow_len[j]);
                 if (idx >= 0) {
-                    found |= (uint8_t)(1u << idx);
+                    found[idx / 8] |= (uint8_t)(1u << (idx % 8));
                 }
             }
             for (int i = FIDO_CRED_MAX - 1; 0 <= i; i--) {
-                if (found & (uint8_t)(1u << i)) {
+                if (found[i / 8] & (uint8_t)(1u << (i % 8))) {
                     ga->order[ga->count++] = (uint8_t)i;
                 }
             }
@@ -1517,7 +1681,17 @@ void fido_ctap_dispatch(void *vctx, const uint8_t *req, uint32_t req_len,
                 }
             }
         }
+        printf("[ga] allow=%d n_allow=%u count=%u\n",
+               (int)ga->allow, (unsigned)m.n_allow, (unsigned)ga->count);
+        {
+            unsigned total = 0;
+            for (int i = 0; i < FIDO_CRED_MAX; i++) {
+                if (ctx->creds.present[i]) total++;
+            }
+            printf("[ga] store_total=%u\n", total);
+        }
         if (0 == ga->count) {
+            printf("[ga] -> NO_CREDENTIALS\n");
             resp[0] = FIDO_CTAP2_ERR_NO_CREDENTIALS;
             return;
         }

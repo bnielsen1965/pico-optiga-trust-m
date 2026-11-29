@@ -174,9 +174,41 @@ int main(void) {
     probe_slot("after-keygen");
     printf("\n");
 
-    /* 6. THE real test: can we derive a key from 0xE200 via HKDF? This works
-     *    if the slot holds a key. This is the master->HKDF path the Vault uses,
-     *    so run it regardless of the keygen outcome. */
+    /* 6. THE /f2_pin path: AES-256-CBC encrypt/decrypt round-trip under
+     *    0xE200. This is the exact cipher the FIDO2 clientPin store uses
+     *    (IV(16) || ct(32); the 19-byte record PKCS#7-padded to 32). Confirm
+     *    a 32-byte block encrypts and decrypts back to itself. */
+    {
+        uint8_t pt[32], ct[32], pt2[32], iv[16];
+        size_t n = 0;
+        for (int i = 0; i < 32; i++) pt[i] = (uint8_t)(0xA0 + i);
+        for (int i = 0; i < 16; i++) iv[i] = (uint8_t)(0x10 + i);
+        rc = pico_optiga_symmetric_encrypt(PICO_OPTIGA_SYM_CBC, MASTER_OID,
+                                           pt, sizeof(pt), iv, sizeof(iv),
+                                           NULL, 0, ct, sizeof(ct), &n);
+        if (PICO_OPTIGA_OK != rc || 32 != n) {
+            printf("cbc encrypt: FAIL — %s (n=%u)\n",
+                   pico_optiga_strerror(rc), (unsigned)n);
+        } else {
+            n = 0;
+            rc = pico_optiga_symmetric_decrypt(PICO_OPTIGA_SYM_CBC, MASTER_OID,
+                                               ct, sizeof(ct), iv, sizeof(iv),
+                                               NULL, 0, pt2, sizeof(pt2), &n);
+            if (PICO_OPTIGA_OK != rc || 32 != n || 0 != memcmp(pt, pt2, 32)) {
+                printf("cbc round-trip: FAIL — decrypt rc=%s, match=%s\n",
+                       pico_optiga_strerror(rc),
+                       (0 == memcmp(pt, pt2, 32)) ? "yes" : "NO");
+            } else {
+                printf("cbc round-trip: OK — 32-byte block encrypt+decrypt "
+                       "under 0x%04X matches\n", (unsigned)MASTER_OID);
+            }
+        }
+        printf("\n");
+    }
+
+    /* 7. Can we derive a key from 0xE200 via HKDF? This works if the slot
+     *    holds a key. This is the master->HKDF path the Vault uses, so run it
+     *    regardless of the keygen outcome. */
     uint8_t salt[16] = {0};
     uint8_t info[8] = {0};
     uint8_t dk[32];
