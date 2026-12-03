@@ -195,7 +195,7 @@ typedef struct {
     // spec (2.3 section 6.6) opens the window at power-on and measures
     // it with clock(); an app with a user factor may anchor it to that
     // factor instead (pico-multipass anchors it to the first vault PIN
-    // entry — FACTORY_RESET.md 7.2). NULL = the spec default.
+    // entry — README.md, Reset: CTAP RESET)). NULL = the spec default.
     uint32_t (*reset_window_ms)(void *dev);
     void *dev;
 } fido_ctap_key_ops_t;

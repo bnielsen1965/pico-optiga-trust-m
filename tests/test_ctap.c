@@ -2407,7 +2407,7 @@ static void t_reset_late(void)
 }
 
 // The reset_window_ms hook (pico-multipass anchors the window to the
-// first vault PIN entry, FACTORY_RESET.md 7.2): a closed window
+// first vault PIN entry, README.md, Reset: CTAP RESET)): a closed window
 // (UINT32_MAX) is NOT_ALLOWED even when the clock says the power-on
 // window is open; the hook takes precedence over the clock; the 10-s
 // boundary is inside.
