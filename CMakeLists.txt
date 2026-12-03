@@ -112,6 +112,35 @@ endif()
 
 message(STATUS "Using OPTIGA Trust M host library at: ${OPTIGA_TRUST_M_DIR}")
 
+# ---------------------------------------------------------------------------
+# Patch: bump the IFX I2C data-link response-poll timeout.
+#
+# The vendor's default PL_TRANS_TIMEOUT_MS (10 ms) is the window the data
+# link layer waits for the response-ready flag after writing a command.
+# ECC P-256 keygen + the on-chip NVM write takes ~150-200 ms, so the poll
+# is abandoned before the response arrives and the keygen fails. (The 0x0204
+# seen during diagnosis was a separate issue - the cmd layer rejecting the
+# 68-byte key TLV against a 65-byte caller buffer - fixed in src/optiga.c.)
+# Sign / AES / ECDH finish under 10 ms and are unaffected. Bump the timeout
+# to 1800 ms (below the 2000 ms pump deadline in src/optiga.c, so a
+# genuinely stuck keygen fails cleanly in the I2C layer first). The header
+# is a fetched artifact (never vendored in this repo), so patch it in place
+# after the fetch via sed (CMake's own string(REPLACE) misparses the
+# parentheses in the macro value). Idempotent: after the first patch the
+# (10U) literal is gone, so later configures are no-ops.
+# ---------------------------------------------------------------------------
+set(_optiga_ifx_cfg "${OPTIGA_TRUST_M_DIR}/include/ifx_i2c/ifx_i2c_config.h")
+if(EXISTS "${_optiga_ifx_cfg}")
+    execute_process(
+        COMMAND sed -i
+                "s/#define PL_TRANS_TIMEOUT_MS (10U)/#define PL_TRANS_TIMEOUT_MS (1800U)/"
+                "${_optiga_ifx_cfg}"
+        RESULT_VARIABLE _optiga_ifx_cfg_rc)
+    if(NOT _optiga_ifx_cfg_rc STREQUAL "0")
+        message(WARNING "Failed to patch PL_TRANS_TIMEOUT_MS in ${_optiga_ifx_cfg} (rc=${_optiga_ifx_cfg_rc})")
+    endif()
+endif()
+
 if(EXISTS "${OPTIGA_TRUST_M_DIR}/src")
     file(GLOB_RECURSE OPTIGA_TRUST_M_SOURCES CONFIGURE_DEPENDS
          "${OPTIGA_TRUST_M_DIR}/src/*.c")

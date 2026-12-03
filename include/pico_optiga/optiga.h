@@ -44,6 +44,18 @@ extern "C" {
 /* Human-readable description of an error code (never NULL). */
 const char *pico_optiga_strerror(int err);
 
+/*
+ * The raw vendor optiga_lib_status_t from the most recent operation
+ * (16-bit: [A][B][CD] — bit 15 set means an OPTIGA chip/device error
+ * 0x80xx; bits 14-8 select the layer; bits 7-0 the nature). The
+ * mapped PICO_OPTIGA_E* codes are lossy (e.g. EIO covers comms, cmd,
+ * util and several memory-insufficient conditions), so this is the
+ * diagnostic of record when an operation fails. Valid after
+ * pico_optiga_init(); returns OPTIGA_LIB_SUCCESS (0) if no operation
+ * has run.
+ */
+uint16_t pico_optiga_last_status(void);
+
 /* ---------------------------------------------------------------------
  * Identity
  * ------------------------------------------------------------------- */

@@ -166,6 +166,10 @@ static void op_end(void) {
     critical_section_exit(&g_cs);
 }
 
+uint16_t pico_optiga_last_status(void) {
+    return (uint16_t)g_status;
+}
+
 /* ---------------------------------------------------------------------
  * Lifecycle
  * ------------------------------------------------------------------- */
@@ -470,14 +474,31 @@ int pico_optiga_ecc_gen_keypair(uint16_t oid, uint8_t curve, uint8_t usage,
         return rc;
     }
     optiga_key_id_t key_id = (optiga_key_id_t)oid;
-    uint16_t pub_len = (uint16_t)pub_cap;
+    /*
+     * The chip's GEN_KEYPAIR response TLV carries a 4-byte header
+     * (key-type byte + 16-bit key size + uncompressed-point prefix 0x04)
+     * in front of the 64-byte P-256 X||Y, so the response is 68 bytes.
+     * The cmd layer rejects the response if the reported length exceeds the
+     * caller's buffer (0x0204 OPTIGA_CMD_ERROR_MEMORY_INSUFFICIENT), so we
+     * stage the response in a larger internal buffer and copy it (header
+     * intact) to the caller. Callers strip the 4-byte header
+     * (FIDO_OPTIGA_PUB_HEADER) to recover the 64-byte point.
+     */
+    uint8_t tmp[72];
+    uint16_t tmp_len = (uint16_t)sizeof(tmp);
     g_status = OPTIGA_LIB_BUSY;
     rc = await_result(optiga_crypt_ecc_generate_keypair(g_crypt,
                                                         (optiga_ecc_curve_t)curve,
                                                         usage, FALSE, &key_id,
-                                                        pub, &pub_len));
+                                                        tmp, &tmp_len));
     if (PICO_OPTIGA_OK == rc) {
-        *out_pub_len = (size_t)pub_len;
+        size_t out_len = (size_t)tmp_len;
+        if (out_len > pub_cap) {
+            rc = PICO_OPTIGA_EINVAL;
+        } else {
+            memcpy(pub, tmp, out_len);
+            *out_pub_len = out_len;
+        }
     }
     op_end();
     return rc;
