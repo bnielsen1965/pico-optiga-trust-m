@@ -190,6 +190,13 @@ typedef struct {
     // are measured against it (NULL = the wait never times out and the
     // RESET window is not enforced).
     uint32_t (*clock)(void *dev);
+    // Milliseconds since the CTAP RESET window OPENED, or UINT32_MAX
+    // while it is closed (the request is answered NOT_ALLOWED). The
+    // spec (2.3 section 6.6) opens the window at power-on and measures
+    // it with clock(); an app with a user factor may anchor it to that
+    // factor instead (pico-multipass anchors it to the first vault PIN
+    // entry — FACTORY_RESET.md 7.2). NULL = the spec default.
+    uint32_t (*reset_window_ms)(void *dev);
     void *dev;
 } fido_ctap_key_ops_t;
 

@@ -1733,13 +1733,25 @@ void fido_ctap_dispatch(void *vctx, const uint8_t *req, uint32_t req_len,
             }
         }
         // Displayless authenticator: the request must have arrived
-        // within 10 s of power-on (2.3 §6.6). The clock is
-        // uptime-based, so the window is clock() <= 10 s; without a
-        // clock hook it cannot be measured and is not enforced.
-        if (NULL != ctx->keys.clock &&
-            ctx->keys.clock(ctx->keys.dev) > FIDO_CTAP_RESET_WINDOW_MS) {
-            resp[0] = FIDO_CTAP2_ERR_NOT_ALLOWED;
-            return;
+        // within 10 s of the window OPENING (2.3 section 6.6 anchors
+        // it at power-on, measured with the uptime clock; an app may
+        // anchor it to a user factor via reset_window_ms —
+        // pico-multipass uses the first vault PIN entry,
+        // FACTORY_RESET.md 7.2). Without a clock hook the window
+        // cannot be measured and is not enforced.
+        {
+            uint32_t window_age;
+            if (NULL != ctx->keys.reset_window_ms) {
+                window_age = ctx->keys.reset_window_ms(ctx->keys.dev);
+            } else if (NULL != ctx->keys.clock) {
+                window_age = ctx->keys.clock(ctx->keys.dev);
+            } else {
+                window_age = 0;
+            }
+            if (window_age > FIDO_CTAP_RESET_WINDOW_MS) {
+                resp[0] = FIDO_CTAP2_ERR_NOT_ALLOWED;
+                return;
+            }
         }
         // User presence is required (deferred; the 30-s timeout is
         // USER_ACTION_TIMEOUT, the tick's business).

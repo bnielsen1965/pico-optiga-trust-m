@@ -2406,6 +2406,59 @@ static void t_reset_late(void)
     CHECK(!fido_ctap_pending(&ctx));
 }
 
+// The reset_window_ms hook (pico-multipass anchors the window to the
+// first vault PIN entry, FACTORY_RESET.md 7.2): a closed window
+// (UINT32_MAX) is NOT_ALLOWED even when the clock says the power-on
+// window is open; the hook takes precedence over the clock; the 10-s
+// boundary is inside.
+static uint32_t s_hook_age;
+static uint32_t fake_reset_window(void *dev)
+{
+    (void)dev;
+    return s_hook_age;
+}
+
+static void t_reset_window_hook(void)
+{
+    fido_ctap_ctx_t ctx;
+    mc_install(&ctx);
+    mc_reset();
+    s_now_ms = 0;   // the clock says "fresh power-on"
+    ctx.keys.reset_window_ms = fake_reset_window;
+    seed_credential(&ctx, 0, s_cred_a);
+
+    uint8_t req[4];
+    uint8_t resp[FIDO_CTAP_GA_RESP_MAX];
+    uint32_t len;
+    const uint32_t n = build_bare(req, FIDO_CTAP_INS_RESET, 0);
+
+    // Window closed (the vault has not been unlocked): NOT_ALLOWED even
+    // though the clock says the power-on window is open; nothing wiped.
+    s_hook_age = UINT32_MAX;
+    len = mc_dispatch(&ctx, req, n, resp, sizeof resp);
+    CHECK(resp[0] == FIDO_CTAP2_ERR_NOT_ALLOWED && len == 1);
+    CHECK(!fido_ctap_pending(&ctx));
+    CHECK(ctx.creds.present[0]);
+
+    // The hook takes precedence over the clock: a "late" clock with an
+    // open hook window is accepted (goes pending).
+    s_now_ms = 1000000;
+    s_hook_age = 5000;
+    CHECK(0 == mc_dispatch(&ctx, req, n, resp, sizeof resp));
+    fido_ctap_abort(&ctx);
+
+    // The boundary (exactly 10 s since the anchor) is inside.
+    s_hook_age = FIDO_CTAP_RESET_WINDOW_MS;
+    CHECK(0 == mc_dispatch(&ctx, req, n, resp, sizeof resp));
+    fido_ctap_abort(&ctx);
+
+    // Just past the boundary: NOT_ALLOWED, nothing wiped.
+    s_hook_age = FIDO_CTAP_RESET_WINDOW_MS + 1;
+    len = mc_dispatch(&ctx, req, n, resp, sizeof resp);
+    CHECK(resp[0] == FIDO_CTAP2_ERR_NOT_ALLOWED && len == 1);
+    CHECK(ctx.creds.present[0]);
+}
+
 // RESET's error paths: a malformed parameter (checked first), a failed
 // counter zero (the records were erased, the counter stands), and the
 // presence wait timing out.
@@ -2936,6 +2989,7 @@ int main(void)
     t_ga_tiny_buffer();
     t_reset_happy();
     t_reset_late();
+    t_reset_window_hook();
     t_reset_errors();
     t_dispatch_truncated();
     t_vault_gate();
