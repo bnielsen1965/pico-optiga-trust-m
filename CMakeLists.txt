@@ -162,10 +162,43 @@ if(EXISTS "${OPTIGA_TRUST_M_DIR}/src")
     # OPTIGA_LIB_EXTERNAL. Our include/ dir is added to the search path
     # so the header resolves.
     if(PICO_OPTIGA_SHIELDED_CONNECTION)
-        message(WARNING
-            "PICO_OPTIGA_SHIELDED_CONNECTION=ON: the vendor v3 config is "
-            "used; Mbed TLS 4.x and a crypto PAL (pal_crypt_*) must be "
-            "provided.")
+        # Shielded connection: the vendor v3 config (optiga_lib_config_m_v3.h)
+        # is used as-is; it defines OPTIGA_COMMS_SHIELDED_CONNECTION, which
+        # compiles the presentation layer (handshake + AES-128-CCM framing)
+        # into the data-link. That layer calls the pal_crypt_* functions,
+        # implemented in pal/pal_crypt.c on top of Mbed TLS 4.x PSA crypto -
+        # the library the vendor tree bundles at external/mbedtls-4.x. Build
+        # it as a plain subdirectory (no programs/tests) and expose its
+        # crypto target to pico_optiga below.
+        set(ENABLE_TESTING OFF CACHE BOOL "" FORCE)
+        set(ENABLE_PROGRAMS OFF CACHE BOOL "" FORCE)
+        # The stock config's built-in time/entropy implementations are
+        # Unix/Windows-only. Our user config (included after the stock
+        # psa/crypto_config.h) switches to the PSA driver entropy API and
+        # the platform ms-time ALT, implemented in
+        # pal/pal_os_psa_platform.c (Pico timer + RP2350 hardware TRNG).
+        set(TF_PSA_CRYPTO_USER_CONFIG_FILE
+            "${CMAKE_CURRENT_SOURCE_DIR}/mbedtls_user_config_pico.h"
+            CACHE FILEPATH "" FORCE)
+        add_subdirectory("${OPTIGA_TRUST_M_DIR}/external/mbedtls-4.x"
+                         "${CMAKE_CURRENT_BINARY_DIR}/mbedtls" EXCLUDE_FROM_ALL)
+        # The Pico platform ALTs (ms time + TRNG entropy) are compiled into
+        # the crypto archive itself: tfpsacrypto's entropy_poll.o references
+        # mbedtls_platform_get_entropy, and pico_optiga references
+        # tfpsacrypto - defining the ALT in pico_optiga would be a circular
+        # archive dependency the static linker cannot resolve.
+        target_sources(tfpsacrypto PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/pal/pal_os_psa_platform.c")
+        # The Pico SDK register headers use C11 (two-argument static_assert);
+        # the vendored tree defaults to C99. Upstream Mbed TLS 4.x requires
+        # C11, so this only widens the standard.
+        set_target_properties(tfpsacrypto PROPERTIES C_STANDARD 11)
+        # Pico SDK headers for the ALT (timer + TRNG register structs).
+        # Pure INTERFACE targets on purpose: linking a pico impl-library
+        # would also pull its INTERFACE sources (stdlib.c et al.) into
+        # tfpsacrypto.
+        target_link_libraries(tfpsacrypto PRIVATE
+            hardware_structs hardware_base pico_platform_headers)
     else()
         target_include_directories(optiga_trust_m_lib PRIVATE
             "${CMAKE_CURRENT_SOURCE_DIR}/include")
@@ -189,6 +222,15 @@ endif()
 file(GLOB PICO_OPTIGA_SOURCES CONFIGURE_DEPENDS
      "${CMAKE_CURRENT_SOURCE_DIR}/src/*.c"
      "${CMAKE_CURRENT_SOURCE_DIR}/pal/*.c")
+# pal_os_psa_platform.c is never part of pico_optiga: it compiles into
+# tfpsacrypto itself (see the shielded-connection branch above), which keeps
+# the crypto archive's reference to mbedtls_platform_get_entropy internal.
+list(FILTER PICO_OPTIGA_SOURCES EXCLUDE REGEX ".*/pal_os_psa_platform\\.c$")
+# pal_crypt.c only compiles with the shielded connection on: it includes
+# Mbed TLS headers that are absent from the OFF build.
+if(NOT PICO_OPTIGA_SHIELDED_CONNECTION)
+    list(FILTER PICO_OPTIGA_SOURCES EXCLUDE REGEX ".*/pal_crypt\\.c$")
+endif()
 
 if(PICO_OPTIGA_SOURCES)
     add_library(pico_optiga STATIC ${PICO_OPTIGA_SOURCES})
@@ -213,6 +255,13 @@ if(PICO_OPTIGA_SOURCES)
     endif()
     # hardware_i2c: the PAL (pal/pal_i2c.c) drives the SDK I2C driver.
     set(_pico_optiga_deps pico_stdlib hardware_i2c)
+    # tfpsacrypto: the Mbed TLS 4.x PSA crypto backend for pal/pal_crypt.c
+    # (shielded connection). Linked only in the ON build; the linker drops
+    # the cipher objects the PAL never references (only AES/CCM, SHA-256
+    # and key derivation end up in the image).
+    if(PICO_OPTIGA_SHIELDED_CONNECTION)
+        list(APPEND _pico_optiga_deps tfpsacrypto)
+    endif()
     target_link_libraries(pico_optiga PUBLIC ${_pico_optiga_deps})
     if(PICO_OPTIGA_PAL_TRACE)
         target_compile_definitions(pico_optiga PUBLIC PICO_OPTIGA_PAL_TRACE)

@@ -220,6 +220,29 @@ target_include_directories(test_aes_cbc PRIVATE
     "${FIRMWARE_CRYPT}")
 target_compile_options(test_aes_cbc PRIVATE -Wall -Wextra)
 
+# Crypto PAL (pal/pal_crypt.c) - the Mbed TLS 4.x PSA backend for the
+# shielded connection: AES-128-CCM framing (NIST CAVP vectors) and the
+# TLS-PRF key setup (RFC 5246). Compiled against the vendor tree's bundled
+# Mbed TLS 4.1.0 (tfpsacrypto) - the same target the firmware links when
+# PICO_OPTIGA_SHIELDED_CONNECTION=ON.
+set(OPTIGA_MBEDTLS_DIR "${OPTIGA_TRUST_M_TEST_DIR}/external/mbedtls-4.x")
+if(EXISTS "${OPTIGA_MBEDTLS_DIR}/CMakeLists.txt")
+    set(ENABLE_TESTING OFF CACHE BOOL "" FORCE)
+    set(ENABLE_PROGRAMS OFF CACHE BOOL "" FORCE)
+    add_subdirectory("${OPTIGA_MBEDTLS_DIR}"
+                     "${CMAKE_CURRENT_BINARY_DIR}/mbedtls" EXCLUDE_FROM_ALL)
+
+    add_executable(test_pal_crypt
+        test_pal_crypt.c
+        "${PICO_OPTIGA_SRC}/pal/pal_crypt.c"
+        "${PICO_OPTIGA_SRC}/pal/pal_os_memory.c")
+    target_include_directories(test_pal_crypt PRIVATE
+        "${OPTIGA_TRUST_M_TEST_DIR}/include/pal"
+        "${OPTIGA_TRUST_M_TEST_DIR}/include/common")
+    target_link_libraries(test_pal_crypt PRIVATE tfpsacrypto)
+    target_compile_options(test_pal_crypt PRIVATE -Wall -Wextra)
+endif()
+
 enable_testing()
 add_test(NAME status_mapping COMMAND test_optiga_status)
 add_test(NAME sha256 COMMAND test_sha256)
@@ -236,3 +259,6 @@ add_test(NAME p256 COMMAND test_p256)
 add_test(NAME sweet_b COMMAND sweet_b WORKING_DIRECTORY "${SWEET_B_SRC}")
 add_test(NAME hkdf COMMAND test_hkdf)
 add_test(NAME aes_cbc COMMAND test_aes_cbc)
+if(TARGET test_pal_crypt)
+    add_test(NAME pal_crypt COMMAND test_pal_crypt)
+endif()
