@@ -3,100 +3,117 @@
  *
  * Pico port of the Infineon NEW_PAL_TEMPLATE pal_os_datastore.c.
  *
- * The template's RAM-backed implementation is used unchanged: the
- * Pico has no NVM in the PAL's reach, and the shielded connection
- * (the datastore's main consumer) is disabled in this project
- * (PICO_OPTIGA_SHIELDED_CONNECTION=OFF), so these buffers are only
- * exercised for completeness.
+ * The two shielded-connection objects are persisted as files with a
+ * 2-byte big-endian length header (the vendor convention the template's
+ * RAM buffers used):
+ *
+ *   0x11  OPTIGA_PLATFORM_BINDING_SHARED_SECRET_ID  ->  /shield_secret
+ *   0x22  OPTIGA_COMMS_MANAGE_CONTEXT_ID            ->  /shield_ctx
+ *   [ 2-byte big-endian data length ][ data ]
+ *
+ * The file layer is the injectable backend from
+ * include/pal_os_datastore_backend.h: the firmware registers the
+ * littlefs-backed implementation at startup, the native tests register
+ * a POSIX one. With no backend registered every operation returns
+ * PAL_STATUS_FAILURE.
+ *
+ * The hibernate context (0x33) is not used by this firmware (the chip is
+ * never hibernated), so it stays in a RAM buffer as in the template.
+ *
+ * Read-miss semantics: a missing file, a truncated header, a stored
+ * length above the per-object maximum, or a short data read all return
+ * PAL_STATUS_FAILURE. The presentation layer treats a secret read
+ * failure as a handshake failure (an unpaired chip) and a context read
+ * failure as "no saved context" - the expected boot state until
+ * `shield pair` has written /shield_secret.
+ *
+ * The shared secret is stored in plaintext (plan decision D3, v1).
  */
 
 #include <string.h>
 
 #include "pal_os_datastore.h"
+#include "pal_os_datastore_backend.h"
+
 /// @cond hidden
 
 /// Size of length field
 #define LENGTH_SIZE (0x02)
-/// Size of data store buffer to hold the shielded connection manage context information (2 bytes length field + 64(0x40) bytes context)
-#define MANAGE_CONTEXT_BUFFER_SIZE (0x42)
+/// Maximum data size for the shielded connection manage context (the PRL
+/// stores its 52-byte ifx_i2c_prl_manage_context_t; 64 keeps the template's
+/// RAM-buffer capacity).
+#define MANAGE_CONTEXT_MAX_SIZE (0x40)
 
-// Internal buffer to store the shielded connection manage context information (length field + Data)
-uint8_t data_store_manage_context_buffer[LENGTH_SIZE + MANAGE_CONTEXT_BUFFER_SIZE];
+// File paths for the persisted objects
+#define SHIELD_SECRET_PATH "/shield_secret"
+#define SHIELD_CTX_PATH    "/shield_ctx"
+
+// Registered storage backend (NULL until the firmware/tests register one)
+static const pal_os_datastore_backend_t *s_backend = NULL;
+
+void
+pal_os_datastore_set_backend(const pal_os_datastore_backend_t *backend) {
+    s_backend = backend;
+}
 
 // Internal buffer to store the optiga application context data during hibernate(length field + Data)
 uint8_t data_store_app_context_buffer[LENGTH_SIZE + APP_CONTEXT_SIZE];
 
-// Internal buffer to store the generated platform binding shared secret on Host (length field + shared secret)
-uint8_t optiga_platform_binding_shared_secret[LENGTH_SIZE + OPTIGA_SHARED_SECRET_MAX_LENGTH] = {
-    // Length of the shared secret, followed after the length information
-    0x00,
-    0x40,
-    // Shared secret. Buffer is defined to the maximum supported length [64 bytes].
-    // But the actual size used is to be specified in the length field.
-    0x01,
-    0x02,
-    0x03,
-    0x04,
-    0x05,
-    0x06,
-    0x07,
-    0x08,
-    0x09,
-    0x0A,
-    0x0B,
-    0x0C,
-    0x0D,
-    0x0E,
-    0x0F,
-    0x10,
-    0x11,
-    0x12,
-    0x13,
-    0x14,
-    0x15,
-    0x16,
-    0x17,
-    0x18,
-    0x19,
-    0x1A,
-    0x1B,
-    0x1C,
-    0x1D,
-    0x1E,
-    0x1F,
-    0x20,
-    0x21,
-    0x22,
-    0x23,
-    0x24,
-    0x25,
-    0x26,
-    0x27,
-    0x28,
-    0x29,
-    0x2A,
-    0x2B,
-    0x2C,
-    0x2D,
-    0x2E,
-    0x2F,
-    0x30,
-    0x31,
-    0x32,
-    0x33,
-    0x34,
-    0x35,
-    0x36,
-    0x37,
-    0x38,
-    0x39,
-    0x3A,
-    0x3B,
-    0x3C,
-    0x3D,
-    0x3E,
-    0x3F,
-    0x40};
+/// Write [2-byte BE length][data] to the file at `path`, creating or
+/// truncating it. Returns PAL_STATUS_SUCCESS only when both the header
+/// and the full payload were written.
+static pal_status_t
+ds_write_file(const char *path, const uint8_t *p_buffer, uint16_t length) {
+    uint8_t header[LENGTH_SIZE];
+    int32_t n;
+
+    if (s_backend == NULL) {
+        return PAL_STATUS_FAILURE;
+    }
+    header[0] = (uint8_t)(length >> 8);
+    header[1] = (uint8_t)(length);
+
+    if (0 != s_backend->open(path, PICO_DS_O_WRONLY | PICO_DS_O_CREAT | PICO_DS_O_TRUNC)) {
+        return PAL_STATUS_FAILURE;
+    }
+    n = s_backend->write(header, LENGTH_SIZE);
+    if (n == LENGTH_SIZE) {
+        n = s_backend->write(p_buffer, length);
+    }
+    s_backend->close();
+    return (n == (int32_t)length) ? PAL_STATUS_SUCCESS : PAL_STATUS_FAILURE;
+}
+
+/// Read [2-byte BE length][data] from the file at `path` into `p_buffer`
+/// (capacity `*p_buffer_length` on entry). On success the stored length
+/// is returned in `*p_buffer_length`. A missing file, a truncated header,
+/// a stored length above `max_size` or the caller's capacity, or a short
+/// data read all return PAL_STATUS_FAILURE.
+static pal_status_t
+ds_read_file(const char *path, uint8_t *p_buffer, uint16_t *p_buffer_length,
+             uint16_t max_size) {
+    uint8_t header[LENGTH_SIZE];
+    uint16_t data_length = 0;
+    int32_t n;
+    pal_status_t status = PAL_STATUS_FAILURE;
+
+    if (s_backend != NULL
+        && 0 == s_backend->open(path, PICO_DS_O_RDONLY)) {
+        n = s_backend->read(header, LENGTH_SIZE);
+        if (n == LENGTH_SIZE) {
+            data_length = (uint16_t)(((uint16_t)header[0] << 8) | (uint16_t)header[1]);
+            if (data_length <= max_size && data_length <= *p_buffer_length) {
+                n = s_backend->read(p_buffer, data_length);
+                if (n == (int32_t)data_length) {
+                    *p_buffer_length = data_length;
+                    status = PAL_STATUS_SUCCESS;
+                }
+            }
+        }
+        s_backend->close();
+    }
+    return status;
+}
 
 pal_status_t
 pal_os_datastore_write(uint16_t datastore_id, const uint8_t *p_buffer, uint16_t length) {
@@ -106,25 +123,23 @@ pal_os_datastore_write(uint16_t datastore_id, const uint8_t *p_buffer, uint16_t 
     switch (datastore_id) {
         case OPTIGA_PLATFORM_BINDING_SHARED_SECRET_ID: {
             if (length <= OPTIGA_SHARED_SECRET_MAX_LENGTH) {
-                optiga_platform_binding_shared_secret[offset++] = (uint8_t)(length >> 8);
-                optiga_platform_binding_shared_secret[offset++] = (uint8_t)(length);
-                memcpy(&optiga_platform_binding_shared_secret[offset], p_buffer, length);
-                return_status = PAL_STATUS_SUCCESS;
+                return_status = ds_write_file(SHIELD_SECRET_PATH, p_buffer, length);
             }
             break;
         }
         case OPTIGA_COMMS_MANAGE_CONTEXT_ID: {
-            data_store_manage_context_buffer[offset++] = (uint8_t)(length >> 8);
-            data_store_manage_context_buffer[offset++] = (uint8_t)(length);
-            memcpy(&data_store_manage_context_buffer[offset], p_buffer, length);
-            return_status = PAL_STATUS_SUCCESS;
+            if (length <= MANAGE_CONTEXT_MAX_SIZE) {
+                return_status = ds_write_file(SHIELD_CTX_PATH, p_buffer, length);
+            }
             break;
         }
         case OPTIGA_HIBERNATE_CONTEXT_ID: {
-            data_store_app_context_buffer[offset++] = (uint8_t)(length >> 8);
-            data_store_app_context_buffer[offset++] = (uint8_t)(length);
-            memcpy(&data_store_app_context_buffer[offset], p_buffer, length);
-            return_status = PAL_STATUS_SUCCESS;
+            if (length <= APP_CONTEXT_SIZE) {
+                data_store_app_context_buffer[offset++] = (uint8_t)(length >> 8);
+                data_store_app_context_buffer[offset++] = (uint8_t)(length);
+                memcpy(&data_store_app_context_buffer[offset], p_buffer, length);
+                return_status = PAL_STATUS_SUCCESS;
+            }
             break;
         }
         default: {
@@ -142,29 +157,23 @@ pal_os_datastore_read(uint16_t datastore_id, uint8_t *p_buffer, uint16_t *p_buff
 
     switch (datastore_id) {
         case OPTIGA_PLATFORM_BINDING_SHARED_SECRET_ID: {
-            data_length = (uint16_t)(optiga_platform_binding_shared_secret[offset++] << 8);
-            data_length |= (uint16_t)(optiga_platform_binding_shared_secret[offset++]);
-            if (data_length <= OPTIGA_SHARED_SECRET_MAX_LENGTH) {
-                memcpy(p_buffer, &optiga_platform_binding_shared_secret[offset], data_length);
-                *p_buffer_length = data_length;
-                return_status = PAL_STATUS_SUCCESS;
-            }
+            return_status = ds_read_file(SHIELD_SECRET_PATH, p_buffer, p_buffer_length,
+                                         OPTIGA_SHARED_SECRET_MAX_LENGTH);
             break;
         }
         case OPTIGA_COMMS_MANAGE_CONTEXT_ID: {
-            data_length = (uint16_t)(data_store_manage_context_buffer[offset++] << 8);
-            data_length |= (uint16_t)(data_store_manage_context_buffer[offset++]);
-            memcpy(p_buffer, &data_store_manage_context_buffer[offset], data_length);
-            *p_buffer_length = data_length;
-            return_status = PAL_STATUS_SUCCESS;
+            return_status = ds_read_file(SHIELD_CTX_PATH, p_buffer, p_buffer_length,
+                                         MANAGE_CONTEXT_MAX_SIZE);
             break;
         }
         case OPTIGA_HIBERNATE_CONTEXT_ID: {
             data_length = (uint16_t)(data_store_app_context_buffer[offset++] << 8);
             data_length |= (uint16_t)(data_store_app_context_buffer[offset++]);
-            memcpy(p_buffer, &data_store_app_context_buffer[offset], data_length);
-            *p_buffer_length = data_length;
-            return_status = PAL_STATUS_SUCCESS;
+            if (data_length <= APP_CONTEXT_SIZE && data_length <= *p_buffer_length) {
+                memcpy(p_buffer, &data_store_app_context_buffer[offset], data_length);
+                *p_buffer_length = data_length;
+                return_status = PAL_STATUS_SUCCESS;
+            }
             break;
         }
         default: {

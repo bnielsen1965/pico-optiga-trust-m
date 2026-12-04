@@ -243,6 +243,22 @@ if(EXISTS "${OPTIGA_MBEDTLS_DIR}/CMakeLists.txt")
     target_compile_options(test_pal_crypt PRIVATE -Wall -Wextra)
 endif()
 
+# Datastore PAL (pal/pal_os_datastore.c) - the file-backed storage for the
+# shielded connection's shared secret (0x11 -> /shield_secret) and PRL
+# manage context (0x22 -> /shield_ctx). The file layer is the injectable
+# backend (include/pal_os_datastore_backend.h); the POSIX backend
+# (lfs_shim_posix.c) maps it onto files in a scratch directory,
+# byte-identical layout to the firmware's littlefs backend.
+add_executable(test_datastore
+    test_datastore.c
+    lfs_shim_posix.c
+    "${PICO_OPTIGA_SRC}/pal/pal_os_datastore.c")
+target_include_directories(test_datastore PRIVATE
+    "${PICO_OPTIGA_SRC}/include"
+    "${OPTIGA_TRUST_M_TEST_DIR}/include/pal"
+    "${OPTIGA_TRUST_M_TEST_DIR}/include/common")
+target_compile_options(test_datastore PRIVATE -Wall -Wextra)
+
 enable_testing()
 add_test(NAME status_mapping COMMAND test_optiga_status)
 add_test(NAME sha256 COMMAND test_sha256)
@@ -261,4 +277,7 @@ add_test(NAME hkdf COMMAND test_hkdf)
 add_test(NAME aes_cbc COMMAND test_aes_cbc)
 if(TARGET test_pal_crypt)
     add_test(NAME pal_crypt COMMAND test_pal_crypt)
+endif()
+if(TARGET test_datastore)
+    add_test(NAME datastore COMMAND test_datastore)
 endif()
