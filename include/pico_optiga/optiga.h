@@ -38,8 +38,12 @@ extern "C" {
 #define PICO_OPTIGA_ENODEV     (-5)   /* no chip on the bus (probe)     */
 #define PICO_OPTIGA_EIO        (-6)   /* I2C / protocol error           */
 #define PICO_OPTIGA_EDEVICE    (-7)   /* OPTIGA device error (0x80xx)   */
-#define PICO_OPTIGA_EHANDSHAKE (-8)   /* 0x0107: chip paired to a shielded
-                                         connection; unlock required    */
+#define PICO_OPTIGA_EHANDSHAKE (-8)   /* 0x0107: shielded handshake
+                                         failed - secret mismatch       */
+#define PICO_OPTIGA_EUNPAIRED  (-9)   /* shielded connection: no pairing
+                                         (no local secret, or the chip's
+                                         0xE140 LcsO is below operational)
+                                         - run 'shield pair'            */
 
 /* Human-readable description of an error code (never NULL). */
 const char *pico_optiga_strerror(int err);

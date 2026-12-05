@@ -155,21 +155,27 @@ if(EXISTS "${OPTIGA_TRUST_M_DIR}/src")
         "${OPTIGA_TRUST_M_DIR}/include/pal")
     # The upstream sources are not warning-clean under the Pico SDK flags.
     target_compile_options(optiga_trust_m_lib PRIVATE -w)
-    # The vendor's default config (optiga_lib_config_m_v3.h) enables the
-    # shielded connection, which requires a crypto PAL (pal_crypt_*,
-    # Mbed TLS based). Select the Pico config instead (plain IFX I2C,
-    # warm reset): include/optiga_lib_config_pico.h, picked up via
-    # OPTIGA_LIB_EXTERNAL. Our include/ dir is added to the search path
-    # so the header resolves.
+    # The Pico config (include/optiga_lib_config_pico.h, picked up via
+    # OPTIGA_LIB_EXTERNAL; our include/ dir is on the search path so the
+    # header resolves) is used for BOTH builds: it enables the shielded
+    # connection only when the PICO_OPTIGA_SHIELDED_CONNECTION compile
+    # definition is present (set in the ON branch below) and selects
+    # WARM reset (VDD is hardwired on the bench board).
+    target_include_directories(optiga_trust_m_lib PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_compile_definitions(optiga_trust_m_lib PUBLIC
+        OPTIGA_LIB_EXTERNAL="optiga_lib_config_pico.h")
     if(PICO_OPTIGA_SHIELDED_CONNECTION)
-        # Shielded connection: the vendor v3 config (optiga_lib_config_m_v3.h)
-        # is used as-is; it defines OPTIGA_COMMS_SHIELDED_CONNECTION, which
-        # compiles the presentation layer (handshake + AES-128-CCM framing)
-        # into the data-link. That layer calls the pal_crypt_* functions,
+        # Shielded connection: the Pico config (above) defines
+        # OPTIGA_COMMS_SHIELDED_CONNECTION, which compiles the
+        # presentation layer (handshake + AES-128-CCM framing) into the
+        # data-link. That layer calls the pal_crypt_* functions,
         # implemented in pal/pal_crypt.c on top of Mbed TLS 4.x PSA crypto -
         # the library the vendor tree bundles at external/mbedtls-4.x. Build
         # it as a plain subdirectory (no programs/tests) and expose its
         # crypto target to pico_optiga below.
+        target_compile_definitions(optiga_trust_m_lib PUBLIC
+            PICO_OPTIGA_SHIELDED_CONNECTION)
         set(ENABLE_TESTING OFF CACHE BOOL "" FORCE)
         set(ENABLE_PROGRAMS OFF CACHE BOOL "" FORCE)
         # The stock config's built-in time/entropy implementations are
@@ -199,11 +205,6 @@ if(EXISTS "${OPTIGA_TRUST_M_DIR}/src")
         # tfpsacrypto.
         target_link_libraries(tfpsacrypto PRIVATE
             hardware_structs hardware_base pico_platform_headers)
-    else()
-        target_include_directories(optiga_trust_m_lib PRIVATE
-            "${CMAKE_CURRENT_SOURCE_DIR}/include")
-        target_compile_definitions(optiga_trust_m_lib PUBLIC
-            OPTIGA_LIB_EXTERNAL="optiga_lib_config_pico.h")
     endif()
 else()
     message(FATAL_ERROR
@@ -236,6 +237,16 @@ if(PICO_OPTIGA_SOURCES)
     add_library(pico_optiga STATIC ${PICO_OPTIGA_SOURCES})
     target_include_directories(pico_optiga PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    # The Pico config for optiga.c and the PAL, too: they must see the
+    # same OPTIGA_COMMS_SHIELDED_CONNECTION / default protection level as
+    # the vendor sources they call into. pico_optiga deliberately does not
+    # link optiga_trust_m_lib (archive ordering, see below), so the
+    # definition does not propagate from there - it is set here directly.
+    # (Before Phase 3 this target silently compiled against the vendor's
+    # stock m_v3 config; optiga.c only started using config-dependent
+    # macros with the shielded init, which exposed the mismatch.)
+    target_compile_definitions(pico_optiga PUBLIC
+        OPTIGA_LIB_EXTERNAL="optiga_lib_config_pico.h")
     # The PAL implements the platform surface of the Infineon host
     # library: it consumes the library's headers but links *below* it
     # (the stack calls into the PAL). The include directories are added

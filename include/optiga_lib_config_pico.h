@@ -5,13 +5,17 @@
  * host library, selected via OPTIGA_LIB_EXTERNAL (see
  * third_party/optiga-trust-m/include/optiga_lib_config.h).
  *
- * Based on the vendor's optiga_lib_config_m_v3.h with two deliberate
- * changes:
+ * Used for BOTH the plain and the shielded build (CMake option
+ * PICO_OPTIGA_SHIELDED_CONNECTION). Based on the vendor's
+ * optiga_lib_config_m_v3.h with deliberate changes:
  *
- *  1. OPTIGA_COMMS_SHIELDED_CONNECTION is NOT defined. The shielded
- *     (encrypted) connection requires a crypto PAL (pal_crypt_*,
- *     Mbed TLS based), which is out of scope for this project (see
- *     PLAN.md, Phase 6). Plain IFX I2C is sufficient for basic use.
+ *  1. The shielded (encrypted) connection is enabled only when the
+ *     PICO_OPTIGA_SHIELDED_CONNECTION compile definition is present:
+ *     then the vendor presentation layer (handshake + AES-128-CCM
+ *     framing) is compiled into the data link on the pal_crypt_* /
+ *     Mbed TLS backend, and the default protection level is
+ *     FULL_PROTECTION (SHIELDED_CONNECTION.md, D5). Without the
+ *     definition the library builds with plain IFX I2C.
  *
  *  2. The default reset type is WARM (2) instead of COLD (0): the bench
  *     board wires RST to GP22, but VDD is hardwired to the Pico's 3.3 V,
@@ -80,12 +84,28 @@ extern "C" {
 
 /** @brief OPTIGA COMMS shielded connection feature.
  *
- * NOT defined on the Pico: it would require the crypto PAL
- * (pal_crypt_*) and Mbed TLS. See file header.
+ * Defined for the shielded build (PICO_OPTIGA_SHIELDED_CONNECTION):
+ * the vendor presentation layer (handshake + AES-128-CCM framing) is
+ * compiled into the data link on the pal_crypt_* / Mbed TLS backend.
+ * See file header.
  */
+#if defined(PICO_OPTIGA_SHIELDED_CONNECTION)
+#define OPTIGA_COMMS_SHIELDED_CONNECTION
+#endif
 
-/** @brief Default reset protection level for OPTIGA CRYPT and UTIL APIs */
+/** @brief Default protection level for OPTIGA CRYPT and UTIL APIs.
+ *
+ * Shielded build: FULL_PROTECTION (SHIELDED_CONNECTION.md, D5) — every
+ * normal operation runs over the shielded connection. The per-operation
+ * level resets to this default after each API call; the pairing flow
+ * (D1) sets NO_PROTECTION explicitly per operation on an unpaired chip.
+ * Plain build: NO_PROTECTION (plain IFX I2C).
+ */
+#if defined(PICO_OPTIGA_SHIELDED_CONNECTION)
+#define OPTIGA_COMMS_DEFAULT_PROTECTION_LEVEL OPTIGA_COMMS_FULL_PROTECTION
+#else
 #define OPTIGA_COMMS_DEFAULT_PROTECTION_LEVEL OPTIGA_COMMS_NO_PROTECTION
+#endif
 
 /** @brief Default reset type in optiga_comms_open.
  *

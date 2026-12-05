@@ -30,6 +30,7 @@
 
 #include "optiga_util.h"
 #include "optiga_crypt.h"
+#include "pal_os_datastore.h"
 #include "pal_os_event.h"
 
 #include "optiga_status.h"
@@ -66,6 +67,8 @@
 /* Data object IDs (SRM, "Common data objects with TAG's and AC's"). */
 #define OID_GLOBAL_LIFECYCLE_STATE 0xE0C0u  /* 1 byte: LcsG */
 #define OID_COPROCESSOR_UID        0xE0C2u  /* 27 bytes: unique ID + build info */
+#define OID_PLATFORM_BINDING_SECRET 0xE140u /* 64 bytes: shielded-connection
+                                               pre-shared secret (D1/D6) */
 
 /* IFX I2C registry (datasheet Table 20). */
 #define REG_I2C_STATE 0x82u  /* 4 bytes, RO: state + response data length */
@@ -226,6 +229,72 @@ int pico_optiga_init(void) {
 
     g_inited = true;
 
+#ifdef OPTIGA_COMMS_SHIELDED_CONNECTION
+    /* 5. Shielded connection (SHIELDED_CONNECTION.md, D5/D6).
+     *
+     * Make the default protection level explicit on both instances.
+     * Redundant with the config default (the instances inherit it at
+     * creation), but this is where per-instance policy would live.
+     *
+     * D6, first half: no local secret => the chip is unpaired by
+     * definition. Report it WITHOUT touching the bus (the caller keeps
+     * FIDO2/vault disabled; 'shield pair' is the remedy). */
+    OPTIGA_UTIL_SET_COMMS_PROTECTION_LEVEL(g_util, OPTIGA_COMMS_FULL_PROTECTION);
+    OPTIGA_CRYPT_SET_COMMS_PROTECTION_LEVEL(g_crypt, OPTIGA_COMMS_FULL_PROTECTION);
+
+    uint8_t secret[OPTIGA_SHARED_SECRET_MAX_LENGTH];
+    uint16_t secret_len = sizeof(secret);
+    if (PAL_STATUS_SUCCESS !=
+        pal_os_datastore_read(OPTIGA_PLATFORM_BINDING_SHARED_SECRET_ID,
+                              secret, &secret_len)) {
+        return PICO_OPTIGA_EUNPAIRED;
+    }
+
+    /* D6, second half: determine the chip's pairing state with a PLAIN
+     * open + metadata read. The IFX open/close are not access-conditioned,
+     * and 0xE140 is readable while the chip is unpaired; once paired its
+     * Read AC (Conf(0xE140)) denies the plain read — which itself proves
+     * pairing. A plain open also works on a paired chip, so this sequence
+     * is safe in every chip state. (The protection level resets to the
+     * FULL default after each call; it is set explicitly for clarity.) */
+    OPTIGA_UTIL_SET_COMMS_PROTECTION_LEVEL(g_util, OPTIGA_COMMS_NO_PROTECTION);
+    g_status = OPTIGA_LIB_BUSY;
+    int rc = await_result(optiga_util_open_application(g_util, 0));
+    g_app_open = (PICO_OPTIGA_OK == rc);
+    if (PICO_OPTIGA_OK != rc) {
+        return rc;
+    }
+
+    uint8_t metadata[44];
+    uint16_t metadata_len = sizeof(metadata);
+    g_status = OPTIGA_LIB_BUSY;
+    int mrc = await_result(
+        optiga_util_read_metadata(g_util, OID_PLATFORM_BINDING_SECRET,
+                                  metadata, &metadata_len));
+    if (PICO_OPTIGA_OK == mrc && (metadata_len >= 5u) &&
+        (metadata[4] < 0x07u)) {
+        /* LcsO below operational: the chip holds no valid pairing. */
+        g_status = OPTIGA_LIB_BUSY;
+        (void)await_result(optiga_util_close_application(g_util, 0));
+        g_app_open = false;
+        return PICO_OPTIGA_EUNPAIRED;
+    }
+    /* mrc != OK: the plain read was denied (the chip is paired) or failed
+     * for a bus reason — the handshake below is the judge. */
+
+    /* Establish the shielded connection: the next PROTECTED transceive
+     * runs the PRL handshake inline (HELLO -> TLS-PRF key setup ->
+     * FINISHED) before its APDU. The UID read is the vehicle (it is also
+     * the D8 chip-authentication input, Phase 5+). A secret mismatch
+     * surfaces as 0x0107 -> PICO_OPTIGA_EHANDSHAKE. */
+    OPTIGA_UTIL_SET_COMMS_PROTECTION_LEVEL(g_util, OPTIGA_COMMS_FULL_PROTECTION);
+    uint8_t uid[27];
+    uint16_t uid_len = sizeof(uid);
+    g_status = OPTIGA_LIB_BUSY;
+    rc = await_result(optiga_util_read_data(g_util, OID_COPROCESSOR_UID, 0,
+                                            uid, &uid_len));
+    return rc;
+#else
     /* 5. Open the application: vendor reset sequence (2 ms RST + 12 ms
      *    startup) + IFX I2C negotiation. On failure the instance stays
      *    created — probe() and deinit() remain usable. */
@@ -233,6 +302,7 @@ int pico_optiga_init(void) {
     int rc = await_result(optiga_util_open_application(g_util, 0));
     g_app_open = (PICO_OPTIGA_OK == rc);
     return rc;
+#endif
 }
 
 int pico_optiga_deinit(void) {
@@ -767,8 +837,10 @@ const char *pico_optiga_strerror(int err) {
     case PICO_OPTIGA_EDEVICE:
         return "OPTIGA device error (chip code in the SRM)";
     case PICO_OPTIGA_EHANDSHAKE:
-        return "handshake error: chip is paired to a shielded connection "
-               "(0x0107); unlock with Infineon tooling";
+        return "shielded handshake failed (0x0107): secret mismatch - the "
+               "chip is paired to a different host";
+    case PICO_OPTIGA_EUNPAIRED:
+        return "shielded connection: chip is unpaired - run 'shield pair'";
     default:
         return "unknown error";
     }
