@@ -247,6 +247,18 @@ if(PICO_OPTIGA_SOURCES)
     # macros with the shielded init, which exposed the mismatch.)
     target_compile_definitions(pico_optiga PUBLIC
         OPTIGA_LIB_EXTERNAL="optiga_lib_config_pico.h")
+    # The shielded-connection switch, too: optiga.c's D6 init path and the
+    # handshake test live inside #ifdef OPTIGA_COMMS_SHIELDED_CONNECTION,
+    # which the Pico config only defines when PICO_OPTIGA_SHIELDED_CONNECTION
+    # is present. Without it, optiga.c silently compiles the NON-shielded
+    # branch (plain-open init + the handshake_test #else stub) even in an ON
+    # build - the vendor lib is still shielded, so a plain open accidentally
+    # rides the PRL and masks the mismatch (latent since Phase 3; exposed by
+    # the section 3.6 bench check returning EINVAL).
+    if(PICO_OPTIGA_SHIELDED_CONNECTION)
+        target_compile_definitions(pico_optiga PUBLIC
+            PICO_OPTIGA_SHIELDED_CONNECTION)
+    endif()
     # The PAL implements the platform surface of the Infineon host
     # library: it consumes the library's headers but links *below* it
     # (the stack calls into the PAL). The include directories are added

@@ -19,6 +19,7 @@
 #ifndef PICO_OPTIGA_OPTIGA_H
 #define PICO_OPTIGA_OPTIGA_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -135,6 +136,62 @@ int pico_optiga_deinit(void);
  * application open succeeded.
  */
 int pico_optiga_probe(void);
+
+/*
+ * Attempt the shielded-connection handshake using the secret stored in
+ * the PAL datastore (0x11). Development/diagnostic hook (SHIELDED_
+ * CONNECTION.md, the section 3.6 bench check): it opens the application
+ * plainly (if not already open) and then issues one PROTECTED read, so
+ * the presentation layer runs the full handshake inline (HELLO -> TLS-
+ * PRF key setup -> FINISHED). Returns PICO_OPTIGA_OK when the handshake
+ * completes, PICO_OPTIGA_EHANDSHAKE (0x0107) on a secret mismatch,
+ * PICO_OPTIGA_EUNPAIRED when no secret is stored, and other E* codes on
+ * bus errors. Performs NO write to the chip. Shielded builds only
+ * (returns PICO_OPTIGA_EINVAL in a plain build).
+ */
+int pico_optiga_handshake_test(void);
+
+/*
+ * Shielded-connection status (SHIELDED_CONNECTION.md). A read-only
+ * snapshot of the pairing-relevant state:
+ *
+ *   secret_present / secret_len  the local /shield_secret (datastore 0x11)
+ *   open_ok                      the plain application open succeeded
+ *   lcsG                         0xE0C0 Global Lcs (Read AC = ALW, always)
+ *   lcsO_known / lcsO            0xE140 metadata byte 4 - readable ONLY
+ *                                while the chip is unpaired; once paired
+ *                                its Read AC (Conf(0xE140)) denies the
+ *                                plain read, which is itself proof of
+ *                                pairing (lcsO_known stays false)
+ *   paired                       lcsO >= 0x07, or the 0xE140 read denied
+ *
+ * Every read is PLAIN (NO_PROTECTION) - no handshake is run and nothing
+ * is written to the chip.
+ */
+typedef struct pico_optiga_shield_status {
+    bool     secret_present;
+    uint16_t secret_len;
+    bool     open_ok;
+    uint8_t  lcsG;
+    bool     lcsO_known;
+    uint8_t  lcsO;
+    bool     paired;
+    /* Raw 0xE140 metadata (44 B), for inspection: LcsO (byte 4), the
+     * Change/Read ACs, the object type, etc. Valid when lcsO_known. */
+    uint8_t  metadata[44];
+    uint16_t metadata_len;
+} pico_optiga_shield_status_t;
+
+/*
+ * Fill `out` with the shielded-connection status (see the struct). Opens
+ * the application plainly if it is not already open, then performs only
+ * PLAIN reads (LcsG, and the 0xE140 metadata if the chip allows it) - no
+ * handshake, no chip write. Returns PICO_OPTIGA_OK on success (fields
+ * populated as far as the chip allows), PICO_OPTIGA_ENOTINIT if not
+ * initialised, PICO_OPTIGA_EBUSY if an operation is in flight, and
+ * PICO_OPTIGA_EINVAL in a plain (non-shielded) build.
+ */
+int pico_optiga_shield_status(pico_optiga_shield_status_t *out);
 
 /*
  * Read the chip identity (0xE0C0 + 0xE0C2) and decode the UID fields

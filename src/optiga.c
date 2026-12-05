@@ -331,6 +331,53 @@ int pico_optiga_deinit(void) {
     return PICO_OPTIGA_OK;
 }
 
+int pico_optiga_handshake_test(void) {
+#ifdef OPTIGA_COMMS_SHIELDED_CONNECTION
+    int rc = op_begin();
+    if (PICO_OPTIGA_OK != rc) {
+        return rc;
+    }
+
+    /* The shared secret must be stored (0x11) — there is nothing to
+     * handshake with otherwise. */
+    uint8_t secret[OPTIGA_SHARED_SECRET_MAX_LENGTH];
+    uint16_t secret_len = sizeof(secret);
+    if (PAL_STATUS_SUCCESS !=
+        pal_os_datastore_read(OPTIGA_PLATFORM_BINDING_SHARED_SECRET_ID,
+                              secret, &secret_len)) {
+        op_end();
+        return PICO_OPTIGA_EUNPAIRED;
+    }
+
+    /* Open the application plainly if needed (the open itself does not
+     * handshake; the protection level resets to the FULL default after). */
+    if (!g_app_open) {
+        OPTIGA_UTIL_SET_COMMS_PROTECTION_LEVEL(g_util, OPTIGA_COMMS_NO_PROTECTION);
+        g_status = OPTIGA_LIB_BUSY;
+        rc = await_result(optiga_util_open_application(g_util, 0));
+        g_app_open = (PICO_OPTIGA_OK == rc);
+        if (PICO_OPTIGA_OK != rc) {
+            op_end();
+            return rc;
+        }
+    }
+
+    /* One PROTECTED read: the presentation layer runs the handshake inline
+     * (HELLO -> TLS-PRF -> FINISHED) before the APDU. A secret mismatch
+     * surfaces as 0x0107 -> PICO_OPTIGA_EHANDSHAKE. No chip write. */
+    OPTIGA_UTIL_SET_COMMS_PROTECTION_LEVEL(g_util, OPTIGA_COMMS_FULL_PROTECTION);
+    uint8_t uid[27];
+    uint16_t uid_len = sizeof(uid);
+    g_status = OPTIGA_LIB_BUSY;
+    rc = await_result(optiga_util_read_data(g_util, OID_COPROCESSOR_UID, 0,
+                                            uid, &uid_len));
+    op_end();
+    return rc;
+#else
+    return PICO_OPTIGA_EINVAL;  /* no shielded connection in this build */
+#endif
+}
+
 /* ---------------------------------------------------------------------
  * Diagnostics
  * ------------------------------------------------------------------- */
@@ -422,6 +469,88 @@ static int read_data_obj_impl(uint16_t oid, uint8_t *buf, size_t len,
     int rc = await_result(optiga_util_read_data(g_util, oid, 0, buf, &length));
     *out_len = (PICO_OPTIGA_OK == rc) ? (size_t)length : 0u;
     return rc;
+}
+
+int pico_optiga_shield_status(pico_optiga_shield_status_t *out) {
+#ifdef OPTIGA_COMMS_SHIELDED_CONNECTION
+    if (NULL == out) {
+        return PICO_OPTIGA_EINVAL;
+    }
+    int rc = op_begin();
+    if (PICO_OPTIGA_OK != rc) {
+        return rc;
+    }
+
+    out->secret_present = false;
+    out->secret_len = 0u;
+    out->open_ok = false;
+    out->lcsG = 0xFFu;
+    out->lcsO_known = false;
+    out->lcsO = 0u;
+    out->paired = false;
+    out->metadata_len = 0u;
+    for (unsigned i = 0u; i < sizeof(out->metadata); i++) {
+        out->metadata[i] = 0u;
+    }
+
+    /* 1. Local secret presence (datastore 0x11 -> /shield_secret). */
+    uint8_t secret[OPTIGA_SHARED_SECRET_MAX_LENGTH];
+    uint16_t secret_len = sizeof(secret);
+    if (PAL_STATUS_SUCCESS ==
+        pal_os_datastore_read(OPTIGA_PLATFORM_BINDING_SHARED_SECRET_ID,
+                              secret, &secret_len)) {
+        out->secret_present = true;
+        out->secret_len = secret_len;
+    }
+
+    /* 2. Plain open if needed (NO_PROTECTION - no handshake). */
+    if (!g_app_open) {
+        OPTIGA_UTIL_SET_COMMS_PROTECTION_LEVEL(g_util, OPTIGA_COMMS_NO_PROTECTION);
+        g_status = OPTIGA_LIB_BUSY;
+        rc = await_result(optiga_util_open_application(g_util, 0));
+        g_app_open = (PICO_OPTIGA_OK == rc);
+    }
+    out->open_ok = g_app_open;
+    if (!g_app_open) {
+        op_end();
+        return PICO_OPTIGA_OK;  /* report what we have; the open failed */
+    }
+
+    /* 3. LcsG (0xE0C0, 1 byte, Read AC = ALW - always readable). PLAIN. */
+    OPTIGA_UTIL_SET_COMMS_PROTECTION_LEVEL(g_util, OPTIGA_COMMS_NO_PROTECTION);
+    uint8_t lcsG = 0xFFu;
+    size_t lcsG_len = 1u;
+    rc = read_data_obj_impl(OID_GLOBAL_LIFECYCLE_STATE, &lcsG, 1u, &lcsG_len);
+    if (PICO_OPTIGA_OK == rc) {
+        out->lcsG = lcsG;
+    }
+
+    /* 4. 0xE140 metadata (44 B) - readable ONLY while unpaired. A denied
+     *    plain read (Read AC = Conf(0xE140)) is itself proof of pairing. */
+    OPTIGA_UTIL_SET_COMMS_PROTECTION_LEVEL(g_util, OPTIGA_COMMS_NO_PROTECTION);
+    uint8_t metadata[44];
+    uint16_t metadata_len = sizeof(metadata);
+    g_status = OPTIGA_LIB_BUSY;
+    rc = await_result(optiga_util_read_metadata(g_util, OID_PLATFORM_BINDING_SECRET,
+                                                metadata, &metadata_len));
+    if ((PICO_OPTIGA_OK == rc) && (metadata_len >= 5u)) {
+        out->lcsO_known = true;
+        out->lcsO = metadata[4];
+        out->paired = (metadata[4] >= 0x07u);
+        out->metadata_len = metadata_len;
+        memcpy(out->metadata, metadata, metadata_len);
+    } else {
+        /* Denied (the chip is paired) or a bus fault: treat as paired -
+         * the denial of the unpaired-only read is the pairing signal. */
+        out->paired = true;
+    }
+
+    op_end();
+    return PICO_OPTIGA_OK;
+#else
+    (void)out;
+    return PICO_OPTIGA_EINVAL;  /* no shielded connection in this build */
+#endif
 }
 
 int pico_optiga_read_data_obj(uint16_t oid, uint8_t *buf, size_t len,
