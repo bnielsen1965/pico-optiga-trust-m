@@ -341,6 +341,23 @@ int pico_optiga_ecdsa_verify(const uint8_t *digest, size_t digest_len,
                              uint8_t curve);
 
 /* ---------------------------------------------------------------------
+ * Crypto (RSA)
+ * ------------------------------------------------------------------- */
+
+/*
+ * Sign a message digest on the chip with the RSA private key in `oid`
+ * (e.g. a factory RSA slot). Fixed scheme: RSASSA-PKCS1-v1.5 with
+ * SHA-256 (`digest` is expected to be the 32-byte digest). The
+ * signature (256 bytes for RSA-2048) is written into `sig` (at most
+ * `sig_cap` bytes); its actual length is returned in *out_sig_len. The
+ * private key never leaves the chip. Pure crypto — no chip state
+ * change. The application must be open.
+ */
+int pico_optiga_rsa_sign(uint16_t oid, const uint8_t *digest,
+                         size_t digest_len, uint8_t *sig, size_t sig_cap,
+                         size_t *out_sig_len);
+
+/* ---------------------------------------------------------------------
  * Crypto (KDF / agreement / hash / symmetric)
  * ------------------------------------------------------------------- */
 

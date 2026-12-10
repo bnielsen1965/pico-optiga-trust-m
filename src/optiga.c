@@ -754,6 +754,38 @@ int pico_optiga_ecdsa_verify(const uint8_t *digest, size_t digest_len,
     return rc;
 }
 
+/*
+ * RSA sign (RSASSA-PKCS1-v1.5 with SHA-256 — the scheme this project
+ * uses; the vendor enum value is fixed here so callers need no vendor
+ * header). Runs on g_crypt like the rest; pure crypto — the private
+ * key stays on the chip and no state changes.
+ */
+int pico_optiga_rsa_sign(uint16_t oid, const uint8_t *digest,
+                         size_t digest_len, uint8_t *sig, size_t sig_cap,
+                         size_t *out_sig_len) {
+    if ((NULL == digest) || (0u == digest_len) || (digest_len > 0xFFu) ||
+        (NULL == sig) || (0u == sig_cap) || (NULL == out_sig_len) ||
+        (sig_cap > 0xFFFFu)) {
+        return PICO_OPTIGA_EINVAL;
+    }
+    int rc = op_begin();
+    if (PICO_OPTIGA_OK != rc) {
+        return rc;
+    }
+    optiga_key_id_t key_id = (optiga_key_id_t)oid;
+    uint16_t sig_len = (uint16_t)sig_cap;
+    g_status = OPTIGA_LIB_BUSY;
+    rc = await_result(optiga_crypt_rsa_sign(g_crypt,
+                                            OPTIGA_RSASSA_PKCS1_V15_SHA256,
+                                            digest, (uint8_t)digest_len,
+                                            key_id, sig, &sig_len, 0));
+    if (PICO_OPTIGA_OK == rc) {
+        *out_sig_len = (size_t)sig_len;
+    }
+    op_end();
+    return rc;
+}
+
 /* ---------------------------------------------------------------------
  * Crypto (KDF / agreement / hash / symmetric)
  *
