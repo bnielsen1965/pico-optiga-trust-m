@@ -6,8 +6,9 @@ element from a **Raspberry Pi Pico II (RP2350)**, built on top of
 
 The library (`pico_optiga`) provides a small, stable, Pico-friendly C API that
 applications can build on: probe the chip, read its identity, use its data
-objects, and offload cryptography (ECDSA P-256 sign/verify, random, key
-generation) to the secure element.
+objects, and offload cryptography (ECDSA P-256 and RSA sign, ECDH, HKDF,
+AES encrypt/decrypt, SHA-256, random, key generation, counters) to the
+secure element.
 
 See [examples/README.md](examples/README.md) for the example applications,
 including a complete FIDO2 (CTAP2) passkey authenticator.
@@ -54,8 +55,12 @@ Design consequences:
   [GitHub](https://github.com/Infineon/optiga-trust-m) via CMake
   `FetchContent`; never vendored) — the IFX I2C protocol stack plus the
   high-level `optiga_util` / `optiga_crypt` APIs.
-- **No Mbed TLS.** The shielded (encrypted) I2C path is compiled out via
-  the absence of `OPTIGA_COMMS_SHIELDED_CONNECTION` — no crypto PAL, no TLS.
+- **Shielded (encrypted) I2C is opt-in.** The default build needs **no Mbed
+  TLS** — plain IFX I2C, no crypto PAL. Build with
+  `PICO_OPTIGA_SHIELDED_CONNECTION=ON` to enable the encrypted connection;
+  that pulls in Mbed TLS 4.x PSA plus a crypto PAL (`pal/pal_crypt.c`:
+  TLS-PRF + AES-128-CCM) and a Pico PSA platform (hardware TRNG + timer).
+  The crypto PAL and PSA platform compile only when the option is on.
 - Our own **PAL** (`pal/`) ports the Infineon platform-abstraction layer
   onto the Pico SDK (I2C, timers, events, logger, datastore, memory).
 
@@ -98,8 +103,8 @@ target_link_libraries(app PRIVATE pico_optiga::pico_optiga)
 | What | Where |
 |---|---|
 | Public headers | `include/pico_optiga/` (2 files) |
-| Library source | `src/` (2 files) |
-| PAL port | `pal/` (8 files) |
+| Library source | `src/` (3 files) |
+| PAL port | `pal/` (13 files) |
 | CMake | The `pico_optiga` library section from `CMakeLists.txt` |
 | Infineon library | Fetched at build time from [Infineon/optiga-trust-m](https://github.com/Infineon/optiga-trust-m) |
 
