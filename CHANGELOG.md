@@ -23,6 +23,18 @@ native host test suite, and FIDO2 example-app hardening.
 - **Vendor status accessor** — `pico_optiga_last_status()` returns the raw
   chip status of the most recent operation (e.g. `0x800B`), so rejections
   are diagnosable against the SRM device-error table.
+- **Protection-level latch** — `pico_optiga_set_protection_mode()`
+  (`PICO_OPTIGA_PROTECTION_DEFAULT` / `PICO_OPTIGA_PROTECTION_PLAIN`):
+  the requested level is latched and re-applied at the start of every
+  operation window, because the vendor stack resets the chip to FULL
+  protection after every service-layer call.
+- **Guarded life-cycle advance** — `pico_optiga_advance_lcso()`: the
+  sanctioned one-way pairing lock for a data object's life-cycle state
+  (LcsO, metadata tag `0xC0`). Rejects Termination (`0x0F`) and any
+  non-forward transition; writes the single-tag delta first
+  (`20 03 C0 01 <state>`), falls back to a full read-modify-write, and
+  verifies the read-back (`pico_optiga_lcso_form_t` reports which form
+  was taken).
 - **Native host unit tests** (`tests/`) — P-256, HKDF, AES-CBC, datastore,
   crypto PAL, PIN and credential tests that run without a chip or Pico SDK.
 - **FIDO2 example app** — UV/clientPin, ECDH-ES key agreement, a
@@ -34,6 +46,13 @@ native host test suite, and FIDO2 example-app hardening.
 
 - **ECC key generation** now works reliably (pass-through of the 68-byte
   response plus an 1800 ms I2C poll).
+- **`pico_optiga_get_info()` failed with `0x0107`** — the vendor stack
+  resets the protection level to FULL after every service-layer call, so
+  the second (UID) read ran at FULL and was rejected; the latched level
+  is now re-applied before each of the two reads.
+- **`pico_optiga_init()`** re-establishes NO_PROTECTION before the
+  metadata read — the same latent gap, previously masked while a valid
+  secret made the inline handshake succeed.
 
 ### Changed
 
