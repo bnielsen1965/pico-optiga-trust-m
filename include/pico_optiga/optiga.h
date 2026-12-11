@@ -62,6 +62,39 @@ const char *pico_optiga_strerror(int err);
 uint16_t pico_optiga_last_status(void);
 
 /* ---------------------------------------------------------------------
+ * Session protection mode (shielded builds only)
+ * ------------------------------------------------------------------- */
+
+/*
+ * The per-session I2C protection policy applied by every public operation
+ * (SHIELDED_CONNECTION.md, P4.12 item 1).
+ *
+ *   DEFAULT  the build default: full protection, with the PRL handshake
+ *            run inline on the first protected transceive (D5).
+ *   PLAIN    unprotected command/response - the pairing flow's mode. A
+ *            clean host has no secret to handshake with, and the
+ *            factory ACs only permit the plain path while the LcsO is
+ *            below operational.
+ *
+ * The mode is a session-scoped latch: the operation guard (op_begin)
+ * applies it to both instances on EVERY public call, in both
+ * directions (so restoring DEFAULT is as deterministic as entering
+ * PLAIN, whatever the vendor's post-call reset target happens to be).
+ * Functions that set the level per internal call (init,
+ * handshake_test, shield_status, advance_lcso) override the latch for
+ * their internal calls.
+ *
+ * In a plain (non-shielded) build this is a no-op that reports OK:
+ * every call is unprotected there anyway.
+ */
+typedef enum {
+    PICO_OPTIGA_PROTECTION_DEFAULT = 0,
+    PICO_OPTIGA_PROTECTION_PLAIN   = 1,
+} pico_optiga_protection_mode_t;
+
+int pico_optiga_set_protection_mode(pico_optiga_protection_mode_t mode);
+
+/* ---------------------------------------------------------------------
  * Identity
  * ------------------------------------------------------------------- */
 
@@ -158,11 +191,12 @@ int pico_optiga_handshake_test(void);
  *   secret_present / secret_len  the local /shield_secret (datastore 0x11)
  *   open_ok                      the plain application open succeeded
  *   lcsG                         0xE0C0 Global Lcs (Read AC = ALW, always)
- *   lcsO_known / lcsO            0xE140 metadata byte 4 - readable ONLY
- *                                while the chip is unpaired; once paired
- *                                its Read AC (Conf(0xE140)) denies the
- *                                plain read, which is itself proof of
- *                                pairing (lcsO_known stays false)
+ *   lcsO_known / lcsO            0xE140 metadata byte 4 - readable while
+ *                                the chip is unpaired; once the LcsO is
+ *                                operational the factory Read AC (tag
+ *                                D0, LcsO-based) denies the plain read,
+ *                                which is itself proof of pairing
+ *                                (lcsO_known stays false)
  *   paired                       lcsO >= 0x07, or the 0xE140 read denied
  *
  * Every read is PLAIN (NO_PROTECTION) - no handshake is run and nothing
@@ -257,7 +291,9 @@ int pico_optiga_read_metadata(uint16_t oid, uint8_t *buf, size_t len,
  * `buf` must be a well-formed metadata blob (starts with tag 0x20) of at most
  * 255 bytes. The application must be open.
  *
- * SAFETY — read this before calling:
+ * SAFETY — read this before calling (scope: the provisioning / runtime
+ * contexts — the pairing lock is the one sanctioned LcsO write and goes
+ * through pico_optiga_advance_lcso() below, never through this raw API):
  *   - The ONLY irreversible, brick-the-chip metadata write is advancing the
  *     life cycle (LcsO, tag 0xC0) to Termination (0x0F). NEVER include a 0xC0
  *     tag in `buf`.
@@ -266,10 +302,55 @@ int pico_optiga_read_metadata(uint16_t oid, uint8_t *buf, size_t len,
  *     not brick the chip. The supported use is the vendor's initial-provision
  *     flow: open a factory-empty slot's Change/Exec ACs to ALW so a key can be
  *     generated into it (see examples/sym_keygen_probe).
- *   - Do NOT use this to write the LcsO of any object, and do NOT use it on a
+ *   - Do NOT use this to write the LcsO of any object (the pairing lock uses
+ *     the guarded pico_optiga_advance_lcso()), and do NOT use it on a
  *     factory-locked slot.
  */
 int pico_optiga_write_metadata(uint16_t oid, const uint8_t *buf, size_t len);
+
+/* Which metadata write form pico_optiga_advance_lcso() took (bench capture). */
+typedef enum {
+    PICO_OPTIGA_LCSO_FORM_DELTA = 0,  /* single-tag 0xC0 delta (preferred) */
+    PICO_OPTIGA_LCSO_FORM_FULL  = 1,  /* full read-modify-write (fallback) */
+} pico_optiga_lcso_form_t;
+
+/*
+ * Advance the life cycle state (LcsO, metadata tag 0xC0) of data object
+ * `oid` — the guarded one-way pairing lock (SHIELDED_CONNECTION.md, D1
+ * step 5 / P4.6). THE sanctioned LcsO write path: pico_optiga_write_metadata()
+ * must never be used for it.
+ *
+ * Invariants (all checked against the chip's current metadata, read PLAIN):
+ *   - Termination (0x0F) is rejected: the only brick-the-chip write.
+ *   - The advance must be strictly forward: new_state <= current is
+ *     rejected (no regression, no no-op).
+ *
+ * Write forms: the single-tag delta `20 03 C0 01 <new_state>` first,
+ * falling back to a full read-modify-write of the object's metadata with
+ * byte 4 replaced (a fresh re-read precedes the fallback — a timed-out
+ * write leaves state unknown; a refused write is atomic). `form_used`
+ * (optional) reports which form the chip took.
+ *
+ * Runs PLAIN: every internal vendor call sets NO_PROTECTION explicitly
+ * (the lock happens while the chip is unpaired; the factory Write AC
+ * only permits the plain path then), so the function is deterministic
+ * regardless of the session protection mode.
+ *
+ * Return value: the WRITE result — PICO_OPTIGA_OK means the flip is
+ * committed (this is one-way; there is no undo). Verification is
+ * informational: `verify_observed` (optional) receives byte 4 of the
+ * metadata re-read after the write (0xFF if that read was denied or
+ * failed — the post-lock Read AC may deny it). A denied verification
+ * read does NOT change the return value: report `verify_observed` and
+ * let the caller decide (run 'shield status').
+ *
+ * The application must be open. Available in both builds (in a plain
+ * build the protection sets compile away and every call is plain
+ * anyway); the pairing tool that calls it is shielded-build-only.
+ */
+int pico_optiga_advance_lcso(uint16_t oid, uint8_t new_state,
+                             pico_optiga_lcso_form_t *form_used,
+                             uint8_t *verify_observed);
 
 /* ---------------------------------------------------------------------
  * Random

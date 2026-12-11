@@ -83,6 +83,8 @@ static volatile optiga_lib_status_t g_status = OPTIGA_LIB_SUCCESS;
 static bool g_inited = false;
 static bool g_app_open = false;
 static bool g_op_inflight = false;
+static pico_optiga_protection_mode_t g_protection_mode =
+    PICO_OPTIGA_PROTECTION_DEFAULT;
 static critical_section_t g_cs;
 
 /* Completion callback shared by the util and crypt instances: both drive
@@ -136,6 +138,37 @@ static int await_result(optiga_lib_status_t issued) {
 }
 
 /*
+ * Apply the session protection mode to both instances (SHIELDED_CONNECTION.md,
+ * P4.12 item 1). The vendor resets an instance's protection level to the
+ * config default (FULL) after EVERY service-layer call
+ * (optiga_util_reset_protection_level / optiga_crypt_reset_protection_level),
+ * so the level must be (re-)established per operation - and per vendor call
+ * inside any wrapper that issues more than one (bench finding 2026-12-10:
+ * get_info's second read ran at FULL and the PRL attempted a handshake with
+ * no secret stored -> 0x0107). Both directions are set explicitly here: the
+ * reset target is documented inconsistently (optiga_util.h says
+ * NO_PROTECTION, the pico config header says the config default). DEFAULT
+ * pins the D5 FULL default; PLAIN is the pairing flow's per-operation
+ * NO_PROTECTION. Functions that set the level per internal call (init,
+ * handshake_test, shield_status, advance_lcso) override this for their
+ * internal calls. In a plain build the SET macros compile away to nothing
+ * (every call is plain there anyway).
+ */
+static void apply_protection_latch(void) {
+    if (PICO_OPTIGA_PROTECTION_PLAIN == g_protection_mode) {
+        OPTIGA_UTIL_SET_COMMS_PROTECTION_LEVEL(g_util,
+                                               OPTIGA_COMMS_NO_PROTECTION);
+        OPTIGA_CRYPT_SET_COMMS_PROTECTION_LEVEL(g_crypt,
+                                                OPTIGA_COMMS_NO_PROTECTION);
+    } else {
+        OPTIGA_UTIL_SET_COMMS_PROTECTION_LEVEL(g_util,
+                                               OPTIGA_COMMS_FULL_PROTECTION);
+        OPTIGA_CRYPT_SET_COMMS_PROTECTION_LEVEL(g_crypt,
+                                                OPTIGA_COMMS_FULL_PROTECTION);
+    }
+}
+
+/*
  * Re-entrancy guard: mark an operation in flight. Not thread-safe by
  * design (single core, no OS); the critical section is cheap insurance
  * for a future FreeRTOS port — it makes the check-and-set atomic, and
@@ -160,6 +193,7 @@ static int op_begin(void) {
     }
     g_op_inflight = true;
     critical_section_exit(&g_cs);
+    apply_protection_latch();
     return PICO_OPTIGA_OK;
 }
 
@@ -171,6 +205,21 @@ static void op_end(void) {
 
 uint16_t pico_optiga_last_status(void) {
     return (uint16_t)g_status;
+}
+
+int pico_optiga_set_protection_mode(pico_optiga_protection_mode_t mode) {
+    if ((mode != PICO_OPTIGA_PROTECTION_DEFAULT) &&
+        (mode != PICO_OPTIGA_PROTECTION_PLAIN)) {
+        return PICO_OPTIGA_EINVAL;
+    }
+    g_protection_mode = mode;
+    /* Applied per call by the operation guard (op_begin), so the change
+     * takes effect on the next operation and is restored just as
+     * deterministically. No effect on the internal per-call levels of
+     * init / handshake_test / shield_status / advance_lcso. In a plain
+     * (non-shielded) build this is a no-op that reports OK: every call
+     * is already unprotected there. */
+    return PICO_OPTIGA_OK;
 }
 
 /* ---------------------------------------------------------------------
@@ -252,11 +301,11 @@ int pico_optiga_init(void) {
 
     /* D6, second half: determine the chip's pairing state with a PLAIN
      * open + metadata read. The IFX open/close are not access-conditioned,
-     * and 0xE140 is readable while the chip is unpaired; once paired its
-     * Read AC (Conf(0xE140)) denies the plain read — which itself proves
-     * pairing. A plain open also works on a paired chip, so this sequence
-     * is safe in every chip state. (The protection level resets to the
-     * FULL default after each call; it is set explicitly for clarity.) */
+     * and 0xE140 is readable while the chip is unpaired; once the LcsO
+     * is operational the factory Read AC (tag D0, LcsO-based) denies the
+     * plain read — which itself proves pairing. A plain open also works
+     * on a paired chip, so this sequence is safe in every chip state.
+     * (The protection level is set explicitly for clarity.) */
     OPTIGA_UTIL_SET_COMMS_PROTECTION_LEVEL(g_util, OPTIGA_COMMS_NO_PROTECTION);
     g_status = OPTIGA_LIB_BUSY;
     int rc = await_result(optiga_util_open_application(g_util, 0));
@@ -265,6 +314,11 @@ int pico_optiga_init(void) {
         return rc;
     }
 
+    /* The open above reset the level to the config default (FULL) on
+     * return - re-establish PLAIN for the metadata read so the D6 check
+     * is genuinely bus-plain (bench finding 2026-12-10: the vendor
+     * resets after every service-layer call). */
+    OPTIGA_UTIL_SET_COMMS_PROTECTION_LEVEL(g_util, OPTIGA_COMMS_NO_PROTECTION);
     uint8_t metadata[44];
     uint16_t metadata_len = sizeof(metadata);
     g_status = OPTIGA_LIB_BUSY;
@@ -525,8 +579,9 @@ int pico_optiga_shield_status(pico_optiga_shield_status_t *out) {
         out->lcsG = lcsG;
     }
 
-    /* 4. 0xE140 metadata (44 B) - readable ONLY while unpaired. A denied
-     *    plain read (Read AC = Conf(0xE140)) is itself proof of pairing. */
+    /* 4. 0xE140 metadata (44 B) - readable while unpaired. A denied
+     *    plain read (the factory LcsO-based Read AC, tag D0) is itself
+     *    proof of pairing. */
     OPTIGA_UTIL_SET_COMMS_PROTECTION_LEVEL(g_util, OPTIGA_COMMS_NO_PROTECTION);
     uint8_t metadata[44];
     uint16_t metadata_len = sizeof(metadata);
@@ -631,6 +686,109 @@ int pico_optiga_write_metadata(uint16_t oid, const uint8_t *buf, size_t len) {
         return rc;
     }
     rc = write_metadata_impl(oid, buf, len);
+    op_end();
+    return rc;
+}
+
+/* advance_lcso runs every internal vendor call PLAIN (the pairing lock
+ * happens while the chip is unpaired, and the factory Write AC only
+ * permits the plain path then). The level resets after each transceive,
+ * so it is re-set before every call. No-op in a plain build (the macros
+ * compile away; every call is plain there anyway). */
+static void lcso_set_plain(void) {
+#ifdef OPTIGA_COMMS_SHIELDED_CONNECTION
+    OPTIGA_UTIL_SET_COMMS_PROTECTION_LEVEL(g_util,
+                                           OPTIGA_COMMS_NO_PROTECTION);
+#endif
+}
+
+int pico_optiga_advance_lcso(uint16_t oid, uint8_t new_state,
+                             pico_optiga_lcso_form_t *form_used,
+                             uint8_t *verify_observed) {
+    /* Guards (SHIELDED_CONNECTION.md, D1 step 5 / P4.6): Termination is
+     * the only brick-the-chip write and is rejected; the advance must be
+     * strictly forward (no regression, no no-op). */
+    if ((0x00u == new_state) || (0x0Fu == new_state)) {
+        return PICO_OPTIGA_EINVAL;
+    }
+    if (form_used) {
+        *form_used = PICO_OPTIGA_LCSO_FORM_DELTA;
+    }
+    if (verify_observed) {
+        *verify_observed = 0xFFu;
+    }
+
+    int rc = op_begin();
+    if (PICO_OPTIGA_OK != rc) {
+        return rc;
+    }
+
+    /* 1. Current state: metadata byte 4 (PLAIN). */
+    uint8_t md[64];
+    size_t md_len = sizeof(md);
+    lcso_set_plain();
+    rc = read_metadata_impl(oid, md, sizeof(md), &md_len);
+    if (PICO_OPTIGA_OK != rc) {
+        op_end();
+        return rc;
+    }
+    if (md_len < 5u) {
+        op_end();
+        return PICO_OPTIGA_EIO;  /* malformed metadata: do not write blind */
+    }
+    if ((uint8_t)new_state <= md[4]) {
+        op_end();
+        return PICO_OPTIGA_EINVAL;  /* regression or no-op: refused */
+    }
+
+    /* 2. Preferred form: the single-tag delta. The write_metadata blob
+     *    format requires the 0x20 container header, so the wire form is
+     *    20 03 C0 01 <state> (5 bytes). Atomic per APDU: a refused
+     *    write changes nothing. */
+    const uint8_t delta[5] = { 0x20u, 0x03u, 0xC0u, 0x01u, new_state };
+    lcso_set_plain();
+    rc = write_metadata_impl(oid, delta, sizeof(delta));
+    if (PICO_OPTIGA_OK == rc) {
+        if (form_used) {
+            *form_used = PICO_OPTIGA_LCSO_FORM_DELTA;
+        }
+    } else {
+        /* 3. Fallback: full read-modify-write. Re-read first: the delta
+         *    attempt failed, but a timed-out write leaves the state
+         *    unknown, so the fresh read is the truth. */
+        uint8_t md2[64];
+        size_t md2_len = sizeof(md2);
+        lcso_set_plain();
+        const int rrc = read_metadata_impl(oid, md2, sizeof(md2), &md2_len);
+        if ((PICO_OPTIGA_OK != rrc) || (md2_len < 5u) || (md2_len > 0xFFu)) {
+            op_end();
+            return (PICO_OPTIGA_OK == rrc) ? PICO_OPTIGA_EIO : rrc;
+        }
+        md2[4] = new_state;
+        lcso_set_plain();
+        rc = write_metadata_impl(oid, md2, md2_len);
+        if (PICO_OPTIGA_OK == rc) {
+            if (form_used) {
+                *form_used = PICO_OPTIGA_LCSO_FORM_FULL;
+            }
+        }
+    }
+
+    /* 4. Best-effort verification: re-read and report byte 4. The write
+     *    result above is the authority (the flip is one-way); the
+     *    verification read itself can be denied once the new ACs are in
+     *    force, which does NOT change the return value. */
+    if (PICO_OPTIGA_OK == rc) {
+        uint8_t md3[64];
+        size_t md3_len = sizeof(md3);
+        lcso_set_plain();
+        if ((PICO_OPTIGA_OK == read_metadata_impl(oid, md3, sizeof(md3),
+                                                  &md3_len)) &&
+            (md3_len >= 5u) && (NULL != verify_observed)) {
+            *verify_observed = md3[4];
+        }
+    }
+
     op_end();
     return rc;
 }
@@ -961,9 +1119,16 @@ int pico_optiga_get_info(pico_optiga_info_t *info) {
 
     memset(info, 0, sizeof(*info));
     size_t n = 0;
+    /* Re-apply the latch before EACH vendor call: every service-layer
+     * call resets the instance level to the config default (FULL) on
+     * return, so without this the second read runs protected and the
+     * PRL attempts a handshake (bench finding 2026-12-10: 0x0107 on
+     * the UID read while no secret was stored yet - pair pre-check). */
+    apply_protection_latch();
     rc = read_data_obj_impl(OID_GLOBAL_LIFECYCLE_STATE, &info->lifecycle,
                             1u, &n);
     if (PICO_OPTIGA_OK == rc) {
+        apply_protection_latch();
         rc = read_data_obj_impl(OID_COPROCESSOR_UID, info->uid,
                                 PICO_OPTIGA_UID_LEN, &n);
     }
