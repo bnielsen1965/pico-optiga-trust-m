@@ -7,7 +7,7 @@
  * (GP22, active low); optiga_vdd_0 carries a NULL hardware context, so
  * VDD calls are no-ops.
  *
- * Safe bring-up (Phase 1 finding, see PLAN.md): the RP2350 GPIO OUT
+ * Safe bring-up (bench finding): the RP2350 GPIO OUT
  * register defaults to 0, so a plain gpio_set_dir(GPIO_OUT) emits a
  * low spike on the pin. The driver is therefore armed high *before*
  * the output is enabled.

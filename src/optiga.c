@@ -10,7 +10,7 @@
  * stays locked until the completion callback fires — calling the next
  * API too early fails with OPTIGA_UTIL_ERROR_INSTANCE_IN_USE (0x0305).
  *
- * Hardware (see PLAN.md, Phase 1 facts):
+ * Hardware (bench-verified):
  *   I2C0: SDA = GP20, SCL = GP21, 100 kHz (the vendor stack negotiates
  *         up to 400 kHz during the application open)
  *   RST:  GP22, active low (VDD is hardwired to 3.3 V — warm resets only)

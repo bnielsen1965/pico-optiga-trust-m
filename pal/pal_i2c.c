@@ -8,8 +8,7 @@
  * from the upper-layer event callback, so the blocking result is mapped
  * to an event here (as the template prescribes for blocking drivers).
  *
- * Bench findings from Phase 1 (see PLAN.md, "Facts established in
- * Phase 1") that this file must honor:
+ * Bench findings that this file must honor:
  *
  *  - i2c_write_blocking()/i2c_read_blocking() return the byte count on
  *    success (not 0), 0 when the address was ACKed but the data NAKed,

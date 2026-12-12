@@ -515,7 +515,7 @@ int pico_optiga_symmetric_generate_key(uint16_t oid, uint8_t key_type,
  * application must be open.
  *
  * NOTE: not exercised by the `crypt` example — it needs a symmetric key at a
- * confirmed-open slot (0xE200 is not yet inventoried). See PLAN.md, Phase 6.
+ * confirmed-open slot (0xE200 is not yet inventoried).
  */
 int pico_optiga_symmetric_encrypt(pico_optiga_sym_mode_t mode, uint16_t key_oid,
                                   const uint8_t *plain, size_t plain_len,

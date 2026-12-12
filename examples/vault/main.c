@@ -28,8 +28,7 @@
  * secret sitting in a data object (type PRESSEC). A generated symmetric key
  * slot is neither class, so HKDF(0xE200) is refused by the chip itself (the
  * host forwards the OID verbatim; the decision is in the chip firmware). The
- * ECC master is the on-chip design the chip's KDF actually accepts. See
- * PLAN.md, Phase 7.1.
+ * ECC master is the on-chip design the chip's KDF actually accepts.
  *
  * A wrong PIN derives a wrong entry key, so the GCM auth tag fails and `get`
  * can only report "wrong PIN or corrupted entry" — the two are deliberately

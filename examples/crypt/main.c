@@ -23,7 +23,6 @@
  *
  * Not exercised here: symmetric (AES) encrypt/decrypt — it needs a symmetric
  * key provisioned at a confirmed-open slot (0xE200 is not yet inventoried).
- * See PLAN.md, Phase 6.
  *
  * SAFETY — writes in this example:
  *   - keygen into 0xE0F2 (Step 0 confirmed it a safe target: creation,

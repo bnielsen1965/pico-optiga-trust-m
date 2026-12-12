@@ -8,7 +8,7 @@
 #   - I2C0: SDA = GP20, SCL = GP21
 #   - Trust M 7-bit I2C address: 0x30 (default, see datasheet Table 20/21)
 #
-# Layers (see PLAN.md):
+# Layers:
 #   applications  ->  pico_optiga (this project's API)
 #                 ->  optiga_trust_m_lib (Infineon host library, fetched at build time)
 #                 ->  PAL (./pal - Pico port of the Infineon platform layer)
@@ -213,7 +213,7 @@ else()
 endif()
 
 # ---------------------------------------------------------------------------
-# pico_optiga - this project's library (grows across the phases in PLAN.md)
+# pico_optiga - this project's library
 #
 # src/ holds the public API (Phase 4), pal/ the Pico port of the Infineon
 # PAL (Phase 2). Both go into the same archive: the stack calls into the
