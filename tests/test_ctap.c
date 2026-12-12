@@ -2406,11 +2406,10 @@ static void t_reset_late(void)
     CHECK(!fido_ctap_pending(&ctx));
 }
 
-// The reset_window_ms hook (pico-multipass anchors the window to the
-// first vault PIN entry, README.md, Reset: CTAP RESET)): a closed window
-// (UINT32_MAX) is NOT_ALLOWED even when the clock says the power-on
-// window is open; the hook takes precedence over the clock; the 10-s
-// boundary is inside.
+// The reset_window_ms hook (an app may anchor the RESET window to a
+// user factor instead of power-on): a closed window (UINT32_MAX) is
+// NOT_ALLOWED even when the clock says the power-on window is open;
+// the hook takes precedence over the clock; the 10-s boundary is inside.
 static uint32_t s_hook_age;
 static uint32_t fake_reset_window(void *dev)
 {

@@ -66,11 +66,10 @@ uint16_t pico_optiga_last_status(void);
  * ------------------------------------------------------------------- */
 
 /*
- * The per-session I2C protection policy applied by every public operation
- * (SHIELDED_CONNECTION.md, P4.12 item 1).
+ * The per-session I2C protection policy applied by every public operation.
  *
  *   DEFAULT  the build default: full protection, with the PRL handshake
- *            run inline on the first protected transceive (D5).
+ *            run inline on the first protected transceive.
  *   PLAIN    unprotected command/response - the pairing flow's mode. A
  *            clean host has no secret to handshake with, and the
  *            factory ACs only permit the plain path while the LcsO is
@@ -185,8 +184,8 @@ int pico_optiga_probe(void);
 int pico_optiga_handshake_test(void);
 
 /*
- * Shielded-connection status (SHIELDED_CONNECTION.md). A read-only
- * snapshot of the pairing-relevant state:
+ * Shielded-connection status. A read-only snapshot of the pairing-relevant
+ * state:
  *
  *   secret_present / secret_len  the local /shield_secret (datastore 0x11)
  *   open_ok                      the plain application open succeeded
@@ -316,9 +315,8 @@ typedef enum {
 
 /*
  * Advance the life cycle state (LcsO, metadata tag 0xC0) of data object
- * `oid` — the guarded one-way pairing lock (SHIELDED_CONNECTION.md, D1
- * step 5 / P4.6). THE sanctioned LcsO write path: pico_optiga_write_metadata()
- * must never be used for it.
+ * `oid` — the guarded one-way pairing lock. THE sanctioned LcsO write
+ * path: pico_optiga_write_metadata() must never be used for it.
  *
  * Invariants (all checked against the chip's current metadata, read PLAIN):
  *   - Termination (0x0F) is rejected: the only brick-the-chip write.

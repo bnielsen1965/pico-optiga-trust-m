@@ -25,9 +25,9 @@
 #   1. -DPICO_LITTLEFS_SOURCE_DIR=/path/to/local  (air-gapped / explicit)
 #   2. FetchContent from GitHub
 # ---------------------------------------------------------------------------
-# When embedded in a project that already provides pico-littlefs (e.g. the
-# pico-multipass top level, which add_subdirectory's libs/pico-littlefs before
-# this scope), the target already exists: reuse it and do NOT fetch a second
+# When embedded in a project that already provides pico-littlefs (e.g. its
+# top level add_subdirectory's the library before this scope), the target
+# already exists: reuse it and do NOT fetch a second
 # copy (that would create a duplicate "pico-littlefs" target). Stand up our
 # own only when the embedding project did not provide one.
 if(TARGET pico-littlefs)
@@ -88,8 +88,8 @@ foreach(_dir IN LISTS _example_dirs)
         file(GLOB _example_srcs "${_dir}/*.c")
         # When embedded in the main project, the littlefs-linking examples pull
         # in the FreeRTOS kernel + heap (via PICO_LFS_USE_FREERTOS=ON), which
-        # reference two application hooks the main firmware normally provides
-        # (src/firmware/main.c). Compile in the no-op shim so the linker is
+        # reference two application hooks the embedding project's main firmware
+        # normally provides. Compile in the no-op shim so the linker is
         # satisfied — the examples are single-task and never start the
         # scheduler, so the hooks are never called. Standalone builds (no
         # pico_multipass_freertos target) do not compile this file.

@@ -14,8 +14,8 @@
  *     then the vendor presentation layer (handshake + AES-128-CCM
  *     framing) is compiled into the data link on the pal_crypt_* /
  *     Mbed TLS backend, and the default protection level is
- *     FULL_PROTECTION (SHIELDED_CONNECTION.md, D5). Without the
- *     definition the library builds with plain IFX I2C.
+ *     FULL_PROTECTION. Without the definition the library builds with
+ *     plain IFX I2C.
  *
  *  2. The default reset type is WARM (2) instead of COLD (0): the bench
  *     board wires RST to GP22, but VDD is hardwired to the Pico's 3.3 V,
@@ -95,11 +95,11 @@ extern "C" {
 
 /** @brief Default protection level for OPTIGA CRYPT and UTIL APIs.
  *
- * Shielded build: FULL_PROTECTION (SHIELDED_CONNECTION.md, D5) — every
- * normal operation runs over the shielded connection. The per-operation
- * level resets to this default after each API call; the pairing flow
- * (D1) sets NO_PROTECTION explicitly per operation on an unpaired chip.
- * Plain build: NO_PROTECTION (plain IFX I2C).
+ * Shielded build: FULL_PROTECTION — every normal operation runs over the
+ * shielded connection. The per-operation level resets to this default
+ * after each API call; the pairing flow sets NO_PROTECTION explicitly
+ * per operation on an unpaired chip. Plain build: NO_PROTECTION (plain
+ * IFX I2C).
  */
 #if defined(PICO_OPTIGA_SHIELDED_CONNECTION)
 #define OPTIGA_COMMS_DEFAULT_PROTECTION_LEVEL OPTIGA_COMMS_FULL_PROTECTION

@@ -68,7 +68,7 @@
 #define OID_GLOBAL_LIFECYCLE_STATE 0xE0C0u  /* 1 byte: LcsG */
 #define OID_COPROCESSOR_UID        0xE0C2u  /* 27 bytes: unique ID + build info */
 #define OID_PLATFORM_BINDING_SECRET 0xE140u /* 64 bytes: shielded-connection
-                                               pre-shared secret (D1/D6) */
+                                               pre-shared secret */
 
 /* IFX I2C registry (datasheet Table 20). */
 #define REG_I2C_STATE 0x82u  /* 4 bytes, RO: state + response data length */
@@ -139,17 +139,17 @@ static int await_result(optiga_lib_status_t issued) {
 }
 
 /*
- * Apply the session protection mode to both instances (SHIELDED_CONNECTION.md,
- * P4.12 item 1). The vendor resets an instance's protection level to the
- * config default (FULL) after EVERY service-layer call
- * (optiga_util_reset_protection_level / optiga_crypt_reset_protection_level),
+ * Apply the session protection mode to both instances. The vendor resets
+ * an instance's protection level to the config default (FULL) after EVERY
+ * service-layer call (optiga_util_reset_protection_level /
+ * optiga_crypt_reset_protection_level),
  * so the level must be (re-)established per operation - and per vendor call
  * inside any wrapper that issues more than one (bench finding 2026-12-10:
  * get_info's second read ran at FULL and the PRL attempted a handshake with
  * no secret stored -> 0x0107). Both directions are set explicitly here: the
  * reset target is documented inconsistently (optiga_util.h says
  * NO_PROTECTION, the pico config header says the config default). DEFAULT
- * pins the D5 FULL default; PLAIN is the pairing flow's per-operation
+ * pins the FULL default; PLAIN is the pairing flow's per-operation
  * NO_PROTECTION. Functions that set the level per internal call (init,
  * handshake_test, shield_status, advance_lcso) override this for their
  * internal calls. In a plain build the SET macros compile away to nothing
@@ -290,15 +290,16 @@ int pico_optiga_init(void) {
     g_inited = true;
 
 #ifdef OPTIGA_COMMS_SHIELDED_CONNECTION
-    /* 5. Shielded connection (SHIELDED_CONNECTION.md, D5/D6).
+    /* 5. Shielded connection.
      *
      * Make the default protection level explicit on both instances.
      * Redundant with the config default (the instances inherit it at
      * creation), but this is where per-instance policy would live.
      *
-     * D6, first half: no local secret => the chip is unpaired by
-     * definition. Report it WITHOUT touching the bus (the caller keeps
-     * FIDO2/vault disabled; the pairing flow is the remedy). */
+     * Unpaired-state check, first half: no local secret => the chip
+     * is unpaired by definition. Report it WITHOUT touching the bus (the
+     * caller keeps FIDO2/vault disabled; the pairing flow is the
+     * remedy). */
     OPTIGA_UTIL_SET_COMMS_PROTECTION_LEVEL(g_util, OPTIGA_COMMS_FULL_PROTECTION);
     OPTIGA_CRYPT_SET_COMMS_PROTECTION_LEVEL(g_crypt, OPTIGA_COMMS_FULL_PROTECTION);
 
@@ -310,8 +311,8 @@ int pico_optiga_init(void) {
         return PICO_OPTIGA_EUNPAIRED;
     }
 
-    /* D6, second half: determine the chip's pairing state with a PLAIN
-     * open + metadata read. The IFX open/close are not access-conditioned,
+    /* Unpaired-state check, second half: determine the chip's pairing
+     * state with a PLAIN open + metadata read. The IFX open/close are not access-conditioned,
      * and 0xE140 is readable while the chip is unpaired; once the LcsO
      * is operational the factory Read AC (tag D0, LcsO-based) denies the
      * plain read — which itself proves pairing. A plain open also works
@@ -326,8 +327,8 @@ int pico_optiga_init(void) {
     }
 
     /* The open above reset the level to the config default (FULL) on
-     * return - re-establish PLAIN for the metadata read so the D6 check
-     * is genuinely bus-plain (bench finding 2026-12-10: the vendor
+     * return - re-establish PLAIN for the metadata read so the
+     * unpaired-state check is genuinely bus-plain (bench finding 2026-12-10: the vendor
      * resets after every service-layer call). */
     OPTIGA_UTIL_SET_COMMS_PROTECTION_LEVEL(g_util, OPTIGA_COMMS_NO_PROTECTION);
     uint8_t metadata[44];
@@ -350,8 +351,8 @@ int pico_optiga_init(void) {
     /* Establish the shielded connection: the next PROTECTED transceive
      * runs the PRL handshake inline (HELLO -> TLS-PRF key setup ->
      * FINISHED) before its APDU. The UID read is the vehicle (it is also
-     * the D8 chip-authentication input, Phase 5+). A secret mismatch
-     * surfaces as 0x0107 -> PICO_OPTIGA_EHANDSHAKE. */
+     * the input for chip authentication, when that lands). A secret
+     * mismatch surfaces as 0x0107 -> PICO_OPTIGA_EHANDSHAKE. */
     OPTIGA_UTIL_SET_COMMS_PROTECTION_LEVEL(g_util, OPTIGA_COMMS_FULL_PROTECTION);
     uint8_t uid[27];
     uint16_t uid_len = sizeof(uid);
@@ -719,9 +720,8 @@ static void lcso_set_plain(void) {
 int pico_optiga_advance_lcso(uint16_t oid, uint8_t new_state,
                              pico_optiga_lcso_form_t *form_used,
                              uint8_t *verify_observed) {
-    /* Guards (SHIELDED_CONNECTION.md, D1 step 5 / P4.6): Termination is
-     * the only brick-the-chip write and is rejected; the advance must be
-     * strictly forward (no regression, no no-op). */
+    /* Guards: Termination is the only brick-the-chip write and is rejected;
+     * the advance must be strictly forward (no regression, no no-op). */
     if ((0x00u == new_state) || (0x0Fu == new_state)) {
         return PICO_OPTIGA_EINVAL;
     }

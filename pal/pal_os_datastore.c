@@ -27,7 +27,7 @@
  * failure as "no saved context" - the expected boot state until
  * the pairing flow has written /shield_secret.
  *
- * The shared secret is stored in plaintext (plan decision D3, v1).
+ * The shared secret is stored in plaintext (v1).
  */
 
 #include <string.h>
