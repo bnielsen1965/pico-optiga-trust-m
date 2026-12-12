@@ -1,5 +1,5 @@
 // fido_ctap.c — implementation of the CTAP2 command dispatch (see
-// fido_ctap.h for the wire format and the phase scope).
+// fido_ctap.h for the wire format and the feature scope).
 
 #include "fido_ctap.h"
 
@@ -194,8 +194,8 @@ static void handle_get_info(const fido_ctap_ctx_t *ctx,
 //                                           extensions value ->
 //                                           PIN_AUTH_INVALID
 //   7   options               map text -> bool
-//   8   pinUvAuthParam        bytes       clientPin (phase 4)
-//   9   pinUvAuthProtocol     uint        clientPin (phase 4)
+//   8   pinUvAuthParam        bytes       clientPin
+//   9   pinUvAuthProtocol     uint        clientPin
 //
 // CTAP v2.1 renumbered this table relative to v2.0: 0x06 is now
 // `extensions` (a map) and pinUvAuthParam moved from v2.0's 0x06 to
@@ -644,7 +644,7 @@ static uint8_t parse_make_credential(fido_ctap_ctx_t *ctx,
             }
             break;
         }
-        case 8: {   // pinUvAuthParam (bytes) — clientPin (phase 4)
+        case 8: {   // pinUvAuthParam (bytes) — clientPin
             // In CTAP v2.1 the makeCredential pinUvAuthParam lives at 0x08
             // (v2.0's 0x06 moved here when 0x06 became `extensions`). With
             // clientPin live it is captured for verification; a zero-length
@@ -670,7 +670,7 @@ static uint8_t parse_make_credential(fido_ctap_ctx_t *ctx,
             }
             break;
         }
-        case 9:   // pinUvAuthProtocol (uint) — clientPin (phase 4)
+        case 9:   // pinUvAuthProtocol (uint) — clientPin
             if (ctx->client_pin_live) {
                 if (!fido_cbor_dec_item(&d, &t, &u, NULL, NULL)) {
                     return FIDO_CTAP2_ERR_INVALID_CBOR;
@@ -730,7 +730,7 @@ static uint8_t parse_make_credential(fido_ctap_ctx_t *ctx,
     m.p.rp_id_len = (uint8_t)m.rp_id_len;
     memcpy(m.p.rp_id, m.rp_id, m.rp_id_len);
 
-    // pinUvAuthParam (phase 4): verify against the live token. Only
+    // pinUvAuthParam: verify against the live token. Only
     // reachable when client_pin_live (the parse captured it); a valid param
     // sets the authData UV bit. The param takes precedence over the "uv"
     // option, so the options check below is gated on its absence.
@@ -888,7 +888,7 @@ typedef struct {
 } ga_parse_t;
 
 // The full parse: 0 when the request is valid (*out filled), else the
-// CTAP2 error code. `ctx` supplies the clientPin gate (phase 4): when it
+// CTAP2 error code. `ctx` supplies the clientPin gate: when it
 // is off, a pinUvAuthParam is rejected exactly as in the 0.16.1 baseline;
 // when on, it is captured for verification (the dispatch performs the
 // verify, so the parse only rejects the off-path).
@@ -1099,7 +1099,7 @@ static uint8_t ga_parse(fido_ctap_ctx_t *ctx, const uint8_t *params,
     // step 2 — step 1 does not apply, the device supports neither
     // pinUvAuthToken nor clientPin): a missing protocol is
     // MISSING_PARAMETER, a present-but-unsupported protocol
-    // CTAP1_ERR_INVALID_PARAMETER. When clientPin is live (phase 4) the
+    // CTAP1_ERR_INVALID_PARAMETER. When clientPin is live the
     // dispatch verifies the param instead, so this rejection is skipped.
     if (out->has_pin && !ctx->client_pin_live) {
         return out->has_pin_proto ? FIDO_CTAP2_ERR_INVALID_PARAMETER
@@ -1172,8 +1172,7 @@ static int ga_assert(fido_ctap_ctx_t *ctx, const fido_ga_enum_t *en, int idx,
     uint32_t n = 0;
     memcpy(&authdata[n], en->rp_id_hash, 32);
     n += 32;
-    // UP (bit 0) plus UV (bit 2) when a pinUvAuthParam was verified
-    // (phase 4).
+    // UP (bit 0) plus UV (bit 2) when a pinUvAuthParam was verified.
     authdata[n++] =
         (uint8_t)((en->up ? 0x01 : 0x00) | (en->uv ? 0x04 : 0x00));
     authdata[n++] = (uint8_t)(ctr >> 24);
@@ -1304,7 +1303,7 @@ static int mc_create(fido_ctap_ctx_t *ctx, uint8_t *resp, uint32_t resp_max,
     memcpy(&authdata[n], p->rp_id_hash, 32);
     n += 32;
     // flags = UP (bit 0) | AT (bit 6), plus UV (bit 2) when a
-    // pinUvAuthParam was verified (phase 4).
+    // pinUvAuthParam was verified.
     authdata[n++] = (uint8_t)(0x41 | (p->uv ? 0x04 : 0x00));
     const uint32_t ctr =
         ctx->keys.counter ? ctx->keys.counter(ctx->keys.dev) : 0;
@@ -1631,7 +1630,7 @@ void fido_ctap_dispatch(void *vctx, const uint8_t *req, uint32_t req_len,
             return;
         }
 
-        // pinUvAuthParam (phase 4): verify against the live token. Only
+        // pinUvAuthParam: verify against the live token. Only
         // reachable when client_pin_live (the parse captured it); a valid
         // param sets the authData UV bit and takes precedence over the
         // "uv" option, so the options check below is gated on its absence.

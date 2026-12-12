@@ -96,7 +96,7 @@
 
 // KDF master: a NIST P-256 keypair generated on-chip into 0xE0F2
 // (KEY_AGREEMENT). The private key never leaves the chip. 0xE0F3 is reserved
-// for FIDO2 (Phase 7.2).
+// for FIDO2.
 #define VAULT_MASTER_OID  0xE0F2u
 
 #define VAULT_SALT_LEN    16
@@ -111,7 +111,7 @@
 // Fixed peer public key for the on-chip ECDH (a valid P-256 point, in the same
 // 68-byte format a keygen returns: 03 42 00 04 || X(32) || Y(32)). It is
 // public, not secret — the secrecy is in the on-chip private key of 0xE0F2.
-// The same point the Phase 6 crypt bench used, so the flow is bench-proven.
+// The same point the crypt example's bench used, so the flow is bench-proven.
 static const uint8_t kPeerPub[68] = {
     0x03, 0x42, 0x00, 0x04,
     0x94, 0x89, 0x2F, 0x09, 0xEA, 0x4E, 0xCA, 0xBC, 0x6A, 0x4E, 0xF2, 0x06,

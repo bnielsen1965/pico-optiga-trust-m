@@ -21,7 +21,7 @@
  *   - the record's magic / length / CRC-32 integrity checks reject corruption.
  *
  * The chip-specific parts (the ECDH, the HKDF, the on-chip master) are
- * bench-verified on the hardware (Phase 6 crypt tour + the working vault);
+ * bench-verified on the hardware (the crypt tour + the working vault);
  * this test pins down the host-side logic that surrounds them.
  */
 

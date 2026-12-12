@@ -1,16 +1,16 @@
 /*
- * crypt — Phase 6, Step 1a + 1b: on-chip crypto tour.
+ * crypt — on-chip crypto tour.
  *
  * Exercises the pico_optiga crypto wrappers end to end on the chip:
  *
- *   Part 1 (Step 1a) — ECDSA core:
+ *   Part 1 — ECDSA core:
  *     1. ecc_gen_keypair  generate a NIST P-256 pair into 0xE0F2 (private
  *                         stays on the chip, public key returned).
  *     2. ecdsa_sign       sign a SHA-256 digest on the chip (DER signature).
  *     3. ecdsa_verify     verify it (must pass) and a corrupted copy
  *                         (must be rejected).
  *
- *   Part 2 (Step 1b) — the remaining primitives:
+ *   Part 2 — the remaining primitives:
  *     4. sha256           chip SHA-256 of the same message; must match the
  *                         Pico's (cross-checks the offload).
  *     5. ecdh             shared secret of 0xE0F2 and a fixed peer public key
@@ -25,13 +25,13 @@
  * key provisioned at a confirmed-open slot (0xE200 is not yet inventoried).
  *
  * SAFETY — writes in this example:
- *   - keygen into 0xE0F2 (Step 0 confirmed it a safe target: creation,
- *     Change AC already open — no AC-tag write; may advance creation->
- *     operational, never toward termination).
+ *   - keygen into 0xE0F2 (the inventory confirmed it a safe target:
+ *     creation, Change AC already open — no AC-tag write; may advance
+ *     creation->operational, never toward termination).
  *   - counter init (count=0, threshold=10) + one increment of 0xE120
- *     (Step 0 confirmed it an open counter; these are data-payload writes to
- *     the counter, not metadata/AC). The init resets it each flash — fine for
- *     a demo; a real FIDO2 app would init once and only increment.
+ *     (the inventory confirmed it an open counter; these are data-payload
+ *     writes to the counter, not metadata/AC). The init resets it each flash
+ *     — fine for a demo; a real FIDO2 app would init once and only increment.
  * Every other operation is a stateless computation.
  *
  * SHA-256 is computed on the Pico via include/pico_optiga/sha256.h (a small,
@@ -47,7 +47,7 @@
 #include "pico_optiga/optiga.h"
 #include "pico_optiga/sha256.h"
 
-/* Confirmed-safe targets (Step 0 inventory). */
+/* Confirmed-safe targets (per the inventory). */
 #define KEY_OID      0xE0F2u  /* ECC keygen / sign / ecdh */
 #define COUNTER_OID  0xE120u  /* up-counter (FIDO2 sync counter) */
 #define PUB_CAP      128u
@@ -126,7 +126,7 @@ static void print_hex(const uint8_t *buf, size_t len) {
 int main(void) {
     stdio_init_all();
 
-    printf("== OPTIGA Trust M — on-chip crypto tour (Phase 6) ==\n");
+    printf("== OPTIGA Trust M — on-chip crypto tour ==\n");
 
     /* Trust the local SHA-256 before it forms any digest. */
     if (!sha256_self_check()) {
@@ -162,7 +162,7 @@ int main(void) {
     }
     printf("keygen: OK — public key (%u bytes)\n", (unsigned)pub_len);
 
-    const char *msg = "pico-optiga Trust M — Phase 6 ECDSA round-trip";
+    const char *msg = "pico-optiga Trust M — ECDSA round-trip";
     uint8_t digest[32];
     pico_sha256((const uint8_t *)msg, strlen(msg), digest);
 

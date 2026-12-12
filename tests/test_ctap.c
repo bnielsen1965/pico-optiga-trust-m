@@ -549,7 +549,7 @@ static void mc_reset(void)
     s_counter           = 0x01020304;
 }
 
-// --- the clientPin gate (phase 4) test backend --------------------------------
+// --- the clientPin gate test backend ------------------------------------------
 // A deterministic token HMAC: mac[i] = token[i] ^ cdh[i]. Real
 // HMAC-SHA-256 correctness is covered in test_pin.c; here only the
 // dispatch layer's match/mismatch, permission and RP-scope logic is
@@ -2652,7 +2652,7 @@ static void t_dispatch_truncated(void)
     }
 }
 
-// --- the clientPin gate (phase 4): mc/ga pinUvAuthParam -----------------------
+// --- the clientPin gate: mc/ga pinUvAuthParam ---------------------------------
 
 // MC, gate OFF: a 32-byte pinUvAuthParam (key 8) is IGNORED exactly as
 // 0.16.1 did (v2.0's `largeBlobKey` slot, no "lbk" support) — the
@@ -2993,7 +2993,7 @@ int main(void)
     t_dispatch_truncated();
     t_vault_gate();
 
-    // The clientPin gate (phase 4): the mc/ga pinUvAuthParam.
+    // The clientPin gate: the mc/ga pinUvAuthParam.
     t_pin_mc_off();
     t_pin_mc_on_valid();
     t_pin_mc_on_invalid();

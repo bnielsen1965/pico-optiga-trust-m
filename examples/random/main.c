@@ -1,5 +1,5 @@
 /*
- * random — Phase 5, Step 3: pull true random from the chip's hardware TRNG.
+ * random — pull true random from the chip's hardware TRNG.
  *
  * Uses pico_optiga_get_random(), which wraps the host library's
  * optiga_crypt_random() with the true (hardware) RNG type. This is a pure
@@ -33,7 +33,7 @@ static void print_hex(const uint8_t *buf, size_t len) {
 int main(void) {
     stdio_init_all();
 
-    printf("== OPTIGA Trust M — true random (Step 3) ==\n");
+    printf("== OPTIGA Trust M — true random ==\n");
 
     int rc = pico_optiga_init();
     if (PICO_OPTIGA_OK != rc) {

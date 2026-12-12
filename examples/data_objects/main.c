@@ -1,9 +1,9 @@
 /*
- * data_objects — Phase 5, Step 2: write a marker to a confirmed-open slot
+ * data_objects — write a marker to a confirmed-open slot
  * and prove it persists across a reset.
  *
- * Target: 0xF1D1 — an Arbitrary Data Type 3 slot. Step 1's read-only
- * inventory confirmed it is safe to use as scratch:
+ * Target: 0xF1D1 — an Arbitrary Data Type 3 slot. The read-only inventory
+ * (optiga_metadata) confirmed it is safe to use as scratch:
  *
  *     0xF1D1  creation  140 B  Change=LcsO<0x07  Read=ALW
  *
@@ -18,7 +18,7 @@
  *         write landed in tamper-resistant NVM that survives power/reset.
  *
  *   DOES NOT:
- *     - touch 0xF1D0 — Step 1 showed that is the locked Authorization
+ *     - touch 0xF1D0 — the inventory showed that is the locked Authorization
  *       Reference (LcsO=operational, Read=NEV, shielded Change AC).
  *     - write any life-cycle state (0xE0C0 / 0xF1C0 / any LcsO). Advancing
  *       a life cycle toward termination (0x0F) is irreversible.
@@ -42,7 +42,7 @@
 
 #include "pico_optiga/optiga.h"
 
-/* The confirmed-open scratch slot (from Step 1). Do NOT change this to
+/* The confirmed-open scratch slot (from the inventory). Do NOT change this to
  * 0xF1D0 (locked AUTHREF) or any lifecycle/metadata object. */
 #define TARGET_OID 0xF1D1u
 
@@ -76,8 +76,8 @@ static size_t read_target(uint8_t *buf) {
 int main(void) {
     stdio_init_all();
 
-    printf("== OPTIGA Trust M data objects — persistence demo (Step 2) ==\n");
-    printf("Target slot: 0x%04X (Arbitrary Data Type 3, open per Step 1)\n\n",
+    printf("== OPTIGA Trust M data objects — persistence demo ==\n");
+    printf("Target slot: 0x%04X (Arbitrary Data Type 3, inventory-confirmed)\n\n",
            (unsigned)TARGET_OID);
 
     int rc = pico_optiga_init();

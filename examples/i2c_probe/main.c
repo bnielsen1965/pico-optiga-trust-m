@@ -1,5 +1,5 @@
 /*
- * i2c_probe — Phase 1: raw I2C probe of the OPTIGA Trust M.
+ * i2c_probe — raw I2C probe of the OPTIGA Trust M.
  *
  * No Infineon library involved. Talks plain I2C to the chip's IFX I2C
  * registry (datasheet Table 20) to verify:
@@ -24,8 +24,8 @@
  * Stdio: UART0 (CP210x bridge), 115200 8N1
  *
  * Note: a raw registry read cannot reveal whether the chip was paired to a
- * shielded connection — that shows up later as a 0x107 handshake error in
- * Phase 3.
+ * shielded connection — that shows up later as a 0x107 handshake error once
+ * the library attempts the handshake.
  */
 #include <stdio.h>
 #include "pico/stdlib.h"
@@ -316,6 +316,6 @@ int main(void)
     }
 
     printf("\nPASS: OPTIGA Trust M is alive at 0x%02X.\n", TRUSTM_ADDR);
-    printf("Next: Phase 2 (Pico PAL) + Phase 3 (optiga_util handshake).\n");
+    printf("Next: optiga_open + optiga_hello (IFX open/close, chip identity).\n");
     return 0;
 }

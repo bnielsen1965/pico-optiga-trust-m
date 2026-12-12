@@ -1,5 +1,5 @@
 /*
- * optiga_open — Phase 2 exit test
+ * optiga_open — application open/close through the Pico PAL
  *
  * Drives the full Infineon OPTIGA Trust M host library through the Pico
  * PAL: creates an optiga_util instance, opens the application on the

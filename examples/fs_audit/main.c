@@ -1,13 +1,12 @@
 /*
- * fs_audit — Phase 7 prerequisite: READ-ONLY audit of the existing littlefs
- * volume.
+ * fs_audit — READ-ONLY audit of the existing littlefs volume.
  *
  * This Pico's flash carries a littlefs volume from the pico-atecc608
  * development (offset 0x80000, 384 x 4 KB = 1.5 MB — the pico-littlefs
  * bare-metal default). That volume holds /io_key.bin, the ATECC608
- * I/O-protection key bound to the user's provisioned ATECC608 chip. Phase 7
- * (Vault / FIDO2) will reuse this volume, so before any write we inspect it
- * READ-ONLY and report:
+ * I/O-protection key bound to the user's provisioned ATECC608 chip. The
+ * vault / fido2 examples reuse this volume, so before any write we inspect
+ * it READ-ONLY and report:
  *   - every entry in the root (name + size),
  *   - /io_key.bin: presence, magic/len/CRC-32 validity, and the 32-byte key,
  *   - a filesystem space summary.

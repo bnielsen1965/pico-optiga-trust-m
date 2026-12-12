@@ -1,6 +1,5 @@
 /*
- * optiga_metadata — Phase 5 Step 1 + Phase 6 Step 0: read-only metadata
- * inventory
+ * optiga_metadata — read-only metadata inventory
  *
  * Purpose: before we write anything to the chip, find out exactly where it
  * stands. For a set of candidate objects this reads and decodes each
@@ -13,15 +12,15 @@
  *   - data type       (byte-string data vs. key / cert / secret / counter)
  *
  * It then prints two summaries:
- *   - "safe scratch candidates" (Phase 5 Step 1): objects whose Change AC
+ *   - "safe scratch candidates": objects whose Change AC
  *     is open (ALW, or LcsO < X while the object is below X) AND whose data
  *     type is plain byte-string data AND whose LcsO is creation — the slots
- *     Step 2 may write to without touching any lock or life-cycle state.
- *   - "safe keygen targets" (Phase 6 Step 0): ECC key OIDs (0xE0F0-F3) whose
+ *     a marker write may target without touching any lock or life-cycle state.
+ *   - "safe keygen targets": ECC key OIDs (0xE0F0-F3) whose
  *     Change AC is ALREADY open now, so a keygen needs no metadata (AC-tag)
  *     write. The vendor's own keygen sample writes the Change AC to ALW
  *     first; we must NOT do that, so we only use OIDs already writable.
- *   - "safe symmetric keygen targets" (Phase 7.1 Vault): symmetric key OIDs
+ *   - "safe symmetric keygen targets": symmetric key OIDs
  *     (0xE200-03) with the same property — the home for the Vault's on-chip
  *     AES-256 master key.
  *
@@ -34,7 +33,7 @@
  *      that slot forever. The pico_optiga library exposes no metadata-write
  *      API at all, so this cannot happen through it.
  *
- * Writing a slot's *data* (Step 2) changes neither its LcsO nor its
+ * Writing a slot's *data* changes neither its LcsO nor its
  * metadata — it is safe and repeatable (bounded only by NVM endurance).
  */
 
@@ -206,7 +205,7 @@ static int ac_writable_now(const ac_t *ac, uint8_t lcso) {
 }
 
 /*
- * Is this a safe scratch slot for Step 2?
+ * Is this a safe scratch slot?
  *   - life cycle is creation (data writes don't advance it, and it is
  *     writable via LcsO<op);
  *   - has capacity (max size > 0);
@@ -224,7 +223,7 @@ static int is_safe_scratch(const meta_t *m) {
 }
 
 /*
- * Is this a safe keygen target for Phase 6 (1a)? An ECC key OID (0xE0F0-F3)
+ * Is this a safe keygen target? An ECC key OID (0xE0F0-F3)
  * whose life cycle is not terminated and whose Change AC is ALREADY open now
  * — so optiga_crypt_ecc_generate_keypair() can write the key WITHOUT us
  * issuing any metadata (AC-tag) write. The vendor's sample opens the Change
@@ -241,7 +240,7 @@ static int is_safe_keygen_target(uint16_t oid, const meta_t *m) {
 }
 
 /*
- * Is this a safe symmetric-keygen target for Phase 7.1 (the Vault master)?
+ * Is this a safe symmetric-keygen target for the Vault master?
  * A symmetric key OID (0xE200-03) whose life cycle is not terminated and
  * whose Change AC is ALREADY open now — so optiga_crypt_symmetric_generate_key()
  * can write the AES key WITHOUT us issuing any metadata (AC-tag) write. The
@@ -264,7 +263,7 @@ static void print_hex(const uint8_t *buf, size_t len) {
 }
 
 /* Candidate objects to inventory. 0xE0F0-F3 are the ECC key objects (the
- * keygen targets for Phase 6 Step 0); 0xE0FC-FD are the RSA key objects;
+ * keygen targets); 0xE0FC-FD are the RSA key objects;
  * 0xE120 is the vendor's counter-example OID (a counter candidate); the
  * 0xF1Dx/0xF1Ex ranges are arbitrary-data (scratch) slots; the rest are
  * life-cycle / identity references. */
@@ -389,7 +388,7 @@ int main(void) {
 
     printf("\n");
 
-    /* Actionable summary for Step 2. */
+    /* Actionable summary for the scratch candidates. */
     printf("Safe scratch candidates (LcsO=creation, capacity>0, generic/"
            "byte-string data, Change open):\n");
     if (safe_count == 0) {
@@ -408,7 +407,7 @@ int main(void) {
         }
     }
 
-    /* Actionable summary for Phase 6 Step 0. */
+    /* Actionable summary for the keygen targets. */
     printf("Safe keygen targets (ECC key OID 0xE0F0-F3, not terminated, "
            "Change AC already open — no metadata write needed):\n");
     int keygen_count = 0;
@@ -434,7 +433,7 @@ int main(void) {
         }
     }
 
-    /* Actionable summary for Phase 7.1 (the Vault master key). */
+    /* Actionable summary for the Vault master key. */
     printf("Safe symmetric keygen targets (Sym key OID 0xE200-03, not "
            "terminated, Change AC already open — no metadata write needed):\n");
     int sym_keygen_count = 0;

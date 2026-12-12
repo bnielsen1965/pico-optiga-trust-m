@@ -103,7 +103,7 @@ enum {
 #define FIDO_PIN_PERM_MC  0x01u   // makeCredential
 #define FIDO_PIN_PERM_GA  0x02u   // getAssertion
 
-// The PIN policy (the GET_INFO minPINLength/maxPINLength, phase 5).
+// The PIN policy (the GET_INFO minPINLength/maxPINLength).
 #define FIDO_PIN_MIN_LEN     4
 #define FIDO_PIN_MAX_LEN     63
 // The PIN attempts before lockout (the spec's pinRetries maximum).
@@ -149,7 +149,7 @@ void fido_pin_ctx_init(fido_pin_ctx_t *ctx, const fido_pin_ops_t *ops);
 void fido_pin_initialize(fido_pin_ctx_t *ctx);
 
 // true when a PIN is set (reads the record; feeds the GET_INFO clientPin
-// option, phase 5).
+// option).
 bool fido_pin_pin_set(const fido_pin_ctx_t *ctx);
 
 // Clear all RAM state (factory reset). The app deletes the /f2_pin file

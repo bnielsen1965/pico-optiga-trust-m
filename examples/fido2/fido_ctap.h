@@ -271,12 +271,13 @@ typedef struct {
     fido_cred_store_t   creds;   // the resident-credential DB
     fido_pin_ctx_t      pin;     // the clientPin state (app-installed ops)
 
-    // The clientPin gate (phase 4/5). When false (the default), the
+    // The clientPin gate. When false (the default), the
     // makeCredential/getAssertion pinUvAuthParam is handled exactly as in
     // the 0.16.1 baseline (mc: ignored, ga: rejected) and GET_INFO does
     // not advertise clientPin — every PIN-less response is byte-identical.
     // When true, the pinUvAuthParam is verified against the live token and
-    // the authData UV bit is set on success. Flipped at phase 5.
+    // the authData UV bit is set on success. The app flips this when the
+    // PIN feature is enabled.
     bool client_pin_live;
 
     // The vault gate (app-set). When true, makeCredential and getAssertion

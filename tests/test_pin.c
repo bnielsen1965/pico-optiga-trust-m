@@ -1123,7 +1123,7 @@ static void test_wipe(void)
     CHECK(s_rec.set);    // the record is the app's to delete
 }
 
-// K: fido_pin_verify_request — the mc/ga pinUvAuthParam (phase 4). The key is
+// K: fido_pin_verify_request — the mc/ga pinUvAuthParam. The key is
 // the pinUvAuthToken; the message is the clientDataHash.
 static void test_verify_request(void)
 {

@@ -215,10 +215,10 @@ endif()
 # ---------------------------------------------------------------------------
 # pico_optiga - this project's library
 #
-# src/ holds the public API (Phase 4), pal/ the Pico port of the Infineon
-# PAL (Phase 2). Both go into the same archive: the stack calls into the
-# PAL, and the API calls into the stack, so consumers link the pair in a
-# --start-group/--end-group link group (see the examples section).
+# src/ holds the public API, pal/ the Pico port of the Infineon PAL. Both
+# go into the same archive: the stack calls into the PAL, and the API calls
+# into the stack, so consumers link the pair in a --start-group/--end-group
+# link group (see the examples section).
 # ---------------------------------------------------------------------------
 file(GLOB PICO_OPTIGA_SOURCES CONFIGURE_DEPENDS
      "${CMAKE_CURRENT_SOURCE_DIR}/src/*.c"
@@ -242,19 +242,19 @@ if(PICO_OPTIGA_SOURCES)
     # the vendor sources they call into. pico_optiga deliberately does not
     # link optiga_trust_m_lib (archive ordering, see below), so the
     # definition does not propagate from there - it is set here directly.
-    # (Before Phase 3 this target silently compiled against the vendor's
-    # stock m_v3 config; optiga.c only started using config-dependent
-    # macros with the shielded init, which exposed the mismatch.)
+    # (Earlier this target silently compiled against the vendor's stock m_v3
+    # config; optiga.c only started using config-dependent macros with the
+    # shielded init, which exposed the mismatch.)
     target_compile_definitions(pico_optiga PUBLIC
         OPTIGA_LIB_EXTERNAL="optiga_lib_config_pico.h")
-    # The shielded-connection switch, too: optiga.c's D6 init path and the
-    # handshake test live inside #ifdef OPTIGA_COMMS_SHIELDED_CONNECTION,
+    # The shielded-connection switch, too: optiga.c's shielded init path and
+    # the handshake test live inside #ifdef OPTIGA_COMMS_SHIELDED_CONNECTION,
     # which the Pico config only defines when PICO_OPTIGA_SHIELDED_CONNECTION
     # is present. Without it, optiga.c silently compiles the NON-shielded
     # branch (plain-open init + the handshake_test #else stub) even in an ON
     # build - the vendor lib is still shielded, so a plain open accidentally
-    # rides the PRL and masks the mismatch (latent since Phase 3; exposed by
-    # the section 3.6 bench check returning EINVAL).
+    # rides the PRL and masks the mismatch (latent; exposed by the shielded
+    # bench check returning EINVAL).
     if(PICO_OPTIGA_SHIELDED_CONNECTION)
         target_compile_definitions(pico_optiga PUBLIC
             PICO_OPTIGA_SHIELDED_CONNECTION)

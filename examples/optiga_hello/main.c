@@ -1,5 +1,5 @@
 /*
- * optiga_hello — Phase 4: first application on the pico_optiga library.
+ * optiga_hello — first application on the pico_optiga library.
  *
  * The whole IFX protocol (reset sequence, I2C bring-up, IFX negotiation,
  * data-object reads) is hidden inside pico_optiga; the application is a

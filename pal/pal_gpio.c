@@ -42,7 +42,7 @@ pal_status_t pal_gpio_init(const pal_gpio_t *p_gpio_context) {
 
 pal_status_t pal_gpio_deinit(const pal_gpio_t *p_gpio_context) {
     // Keep the pin as output-high: RST idles high, and a floating RST
-    // during boot is what the Phase 1 debugging ruled out.
+    // during boot is what the bring-up debugging ruled out.
     (void)p_gpio_context;
     return PAL_STATUS_SUCCESS;
 }

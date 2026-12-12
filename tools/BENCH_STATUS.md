@@ -1,4 +1,4 @@
-# FIDO2 bench — Phase 7.2 status: FULLY GREEN (10/10 checks pass)
+# FIDO2 bench — status: FULLY GREEN (10/10 checks pass)
 
 Last updated: 2026-11-11. The full bench now passes end-to-end on the device:
 

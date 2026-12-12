@@ -71,7 +71,7 @@ target_include_directories(test_vault_kdf PRIVATE
     "${PICO_OPTIGA_SRC}/examples/vault"
     "${PICO_OPTIGA_SRC}/include")
 
-# FIDO2 (Phase 7.2) — the chip-agnostic protocol pieces, ported from the
+# FIDO2 — the chip-agnostic protocol pieces, ported from the
 # sibling pico-atecc608 project (pure C, no Pico/hardware). The sources under
 # test live in examples/fido2/.
 set(FIDO2_SRC "${PICO_OPTIGA_SRC}/examples/fido2")
