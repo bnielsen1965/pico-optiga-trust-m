@@ -53,6 +53,13 @@ native host test suite, and FIDO2 example-app hardening.
 - **`pico_optiga_init()`** re-establishes NO_PROTECTION before the
   metadata read — the same latent gap, previously masked while a valid
   secret made the inline handshake succeed.
+- **Spin-lock leak across repeated `pico_optiga_init()`/
+  `pico_optiga_deinit()` cycles** — every init claimed a fresh
+  exclusive-claim spin lock (the RP2350 pool holds 8) and deinit never
+  released it; once the pool was exhausted the next claimant anywhere in
+  the system panicked with "No spinlocks are available". The
+  operation-guard critical section is now initialized once and reserved
+  for the lifetime of the device.
 
 ### Changed
 
