@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """fido2_bench.py — bench client for the pico-optiga FIDO2 key.
 
-Drives the OPTIGA Trust M FIDO2 authenticator (examples/fido2, PLAN.md
-Phase 7.2) over USB HID (CTAPHID) and, in parallel, operates the UART0
-debug console for user presence (the 'up' command) and console logging.
+Drives the OPTIGA Trust M FIDO2 authenticator (examples/fido2) over
+USB HID (CTAPHID) and, in parallel, operates the UART0 debug console
+for user presence (the 'up' command) and console logging.
 
-Sub-steps covered (PLAN.md 7.2 bench verification):
+Sub-steps covered:
   (a) CTAPHID transport: INIT / PING / WINK / CANCEL
   (b) CTAP2 GET_INFO
   (c) CTAP2 MAKE_CREDENTIAL (packed self-attestation, signature verified)

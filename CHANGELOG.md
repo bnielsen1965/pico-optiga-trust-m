@@ -35,8 +35,11 @@ native host test suite, and FIDO2 example-app hardening.
   (`20 03 C0 01 <state>`), falls back to a full read-modify-write, and
   verifies the read-back (`pico_optiga_lcso_form_t` reports which form
   was taken).
-- **Native host unit tests** (`tests/`) — P-256, HKDF, AES-CBC, datastore,
-  crypto PAL, PIN and credential tests that run without a chip or Pico SDK.
+- **Native host unit tests** (`tests/`) — AES-CBC, datastore, crypto PAL,
+  PIN and credential tests that run without a chip or Pico SDK.
+- **`crypto/aes_cbc`** — AES-256-CBC with PKCS#7 convenience wrappers, over
+  the vault GCM core (`examples/vault/vault_gcm.c`); host-verified against
+  NIST SP 800-38A. Backs the FIDO2 clientPin CBC backend.
 - **FIDO2 example app** — UV/clientPin, ECDH-ES key agreement, a
   128-credential store, `GET_INFO 0x24`, per-record `rp_id` with a
   vault-lock gate, an optional CTAP `reset_window_ms` hook, and
@@ -66,3 +69,19 @@ native host test suite, and FIDO2 example-app hardening.
 - `pal/pal_crypt.c` and `pal/pal_os_psa_platform.c` are excluded from the
   default `pico_optiga` target and compile only when
   `PICO_OPTIGA_SHIELDED_CONNECTION=ON`.
+- The `tests/` project resolves the Infineon host library the same way the
+  firmware build does: `-DOPTIGA_TRUST_M_SOURCE_DIR=/path` (air-gapped) or
+  FetchContent. It no longer references paths outside the repo.
+
+### Removed
+
+- **Embedder-crypto host tests** (`test_p256`, `test_hkdf`, `sweet_b`) —
+  these covered an embedding project's P-256/HKDF wrappers and the Sweet B
+  vendor library, not module code; they now live in that project.
+- **FreeRTOS adaptation in the examples** (`examples/freertos_hooks.c` and
+  the embedding-project target check) — the module examples assume the
+  module-fetched, non-FreeRTOS pico-littlefs. Building the examples against
+  an embedding project's FreeRTOS-based `pico-littlefs`
+  (`PICO_LFS_USE_FREERTOS=ON`) now fails at configure time with an explicit
+  message instead of cryptic linker errors; embedded projects build their
+  own apps against the library.

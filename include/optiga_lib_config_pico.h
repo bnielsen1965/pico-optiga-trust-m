@@ -2,8 +2,8 @@
  * optiga_lib_config_pico.h
  *
  * Pico-specific compilation configuration for the Infineon OPTIGA Trust M
- * host library, selected via OPTIGA_LIB_EXTERNAL (see
- * third_party/optiga-trust-m/include/optiga_lib_config.h).
+ * host library, selected via OPTIGA_LIB_EXTERNAL (see the vendor tree's
+ * include/optiga_lib_config.h).
  *
  * Used for BOTH the plain and the shielded build (CMake option
  * PICO_OPTIGA_SHIELDED_CONNECTION). Based on the vendor's

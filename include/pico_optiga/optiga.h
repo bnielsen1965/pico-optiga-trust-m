@@ -2,8 +2,9 @@
  * pico_optiga — stable, synchronous C API for the OPTIGA Trust M
  * (Infineon SLS32AIA) on the Raspberry Pi Pico II.
  *
- * Wraps the Infineon OPTIGA Trust M host library (third_party/) and its
- * Pico PAL (./pal) so applications never touch the IFX I2C protocol.
+ * Wraps the Infineon OPTIGA Trust M host library (fetched at build time)
+ * and its Pico PAL (./pal) so applications never touch the IFX I2C
+ * protocol.
  *
  * Threading: single-core, no OS — NOT thread-safe by design. One chip,
  * one instance, one operation at a time; a second call started while
