@@ -3,13 +3,13 @@
 #
 # This is a SEPARATE CMake scope from the module: the top-level CMakeLists.txt
 # builds only optiga_trust_m_lib + pico_optiga and does not reference anything in
-# this directory. Keeping the examples here (and their deps as submodules
-# under examples/) means embedding the module in a project never pulls in
+# this directory. Keeping the examples here (their deps fetched at build time,
+# never vendored) means embedding the module in a project never pulls in
 # example-only code.
 #
-#   fs_audit/  read-only audit of the existing littlefs volume (Phase 7 prereq)
-#   vault/     PIN-gated password store (Phase 7.1, ECC-master on 0xE0F2)
-#   fido2/     FIDO2 (CTAP2) passkey authenticator (Phase 7.2, one-key on 0xE0F3)
+#   fs_audit/  read-only audit of the existing littlefs volume
+#   vault/     PIN-gated password store (ECC-master on 0xE0F2)
+#   fido2/     FIDO2 (CTAP2) passkey authenticator (one-key on 0xE0F3)
 #
 # Every examples/<name>/main.c becomes a flashable .uf2. Stdio goes over
 # UART0 (CP210x USB-serial bridge on the bench), not the Pico's native USB
@@ -30,8 +30,23 @@
 # already exists: reuse it and do NOT fetch a second
 # copy (that would create a duplicate "pico-littlefs" target). Stand up our
 # own only when the embedding project did not provide one.
+#
+# The examples are single-task and assume the module-fetched, non-FreeRTOS
+# pico-littlefs. An embedding project whose pico-littlefs is built with
+# PICO_LFS_USE_FREERTOS=ON cannot link them (guard below) — embedded
+# projects build their own apps against the library instead.
 if(TARGET pico-littlefs)
     message(STATUS "pico-littlefs: reusing the target provided by the embedding project")
+    if(PICO_LFS_USE_FREERTOS)
+        message(FATAL_ERROR
+            "PICO_OPTIGA_BUILD_EXAMPLES=ON with a FreeRTOS-based pico-littlefs "
+            "from the embedding project (PICO_LFS_USE_FREERTOS=ON): the module "
+            "examples are single-task and link no FreeRTOS kernel, so they "
+            "cannot resolve the kernel heap symbols that configuration pulls "
+            "in. Build the examples from a standalone checkout of this module "
+            "(they fetch a non-FreeRTOS pico-littlefs), or build your own apps "
+            "against the library instead.")
+    endif()
 else()
     if(NOT DEFINED PICO_LITTLEFS_SOURCE_DIR)
         message(STATUS "pico-littlefs not found locally - fetching from GitHub")
@@ -73,33 +88,21 @@ set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 
 # ---------------------------------------------------------------------------
 # Example discovery: every <name>/main.c under examples/ becomes a .uf2.
-# (The pico-littlefs submodule dir has no main.c, so it is skipped.)
 # ---------------------------------------------------------------------------
-# Examples that link pico-littlefs: the read-only fs_audit plus the Phase 7
-# apps. A list so adding an app is a one-line change.
+# Examples that link pico-littlefs: the read-only fs_audit plus vault/fido2.
+# A list so adding an app is a one-line change.
 set(_pico_optiga_lfs_examples fs_audit vault fido2)
 file(GLOB _example_dirs "${CMAKE_CURRENT_SOURCE_DIR}/*")
 foreach(_dir IN LISTS _example_dirs)
     if(IS_DIRECTORY "${_dir}" AND EXISTS "${_dir}/main.c")
         get_filename_component(_name "${_dir}" NAME)
         # Every .c in the example dir is part of the app (main.c plus any
-        # local helpers, e.g. vault/vault_gcm.c). The pico-littlefs submodule
-        # has no top-level main.c, so it is skipped by the EXISTS check above.
+        # local helpers, e.g. vault/vault_gcm.c).
         file(GLOB _example_srcs "${_dir}/*.c")
-        # When embedded in the main project, the littlefs-linking examples pull
-        # in the FreeRTOS kernel + heap (via PICO_LFS_USE_FREERTOS=ON), which
-        # reference two application hooks the embedding project's main firmware
-        # normally provides. Compile in the no-op shim so the linker is
-        # satisfied — the examples are single-task and never start the
-        # scheduler, so the hooks are never called. Standalone builds (no
-        # pico_multipass_freertos target) do not compile this file.
-        if((_name IN_LIST _pico_optiga_lfs_examples) AND TARGET pico_multipass_freertos)
-            list(APPEND _example_srcs "${CMAKE_CURRENT_SOURCE_DIR}/freertos_hooks.c")
-        endif()
         add_executable(${_name} ${_example_srcs})
         set(_example_deps pico_stdlib hardware_i2c)
-        # The Infineon stack calls into the PAL (pico_optiga), and since Phase
-        # 4 pico_optiga calls into the stack (optiga_util_*) — a circular
+        # The Infineon stack calls into the PAL (pico_optiga), and pico_optiga
+        # calls into the stack (optiga_util_*) — a circular
         # archive dependency that single-pass archive resolution cannot
         # satisfy in either order, so both go into a --start-group/--end-group
         # link group.
@@ -109,19 +112,9 @@ foreach(_dir IN LISTS _example_dirs)
         elseif(TARGET pico_optiga)
             list(APPEND _example_deps pico_optiga)
         endif()
-        # Phase 7 examples (and the read-only fs_audit) persist to littlefs.
+        # The vault/fido2 examples (and the read-only fs_audit) persist to littlefs.
         if(_name IN_LIST _pico_optiga_lfs_examples AND TARGET pico-littlefs)
             list(APPEND _example_deps pico-littlefs)
-            # When embedded in the main project, pico-littlefs is built with
-            # PICO_LFS_USE_FREERTOS=ON, so it references FreeRTOS kernel + heap
-            # symbols (pvPortMalloc/vPortFree, mutexes). Provide them via the
-            # project's convenience target. The examples are single-task and
-            # never start the scheduler, so the littlefs mutex is a no-op lock
-            # in that pre-scheduler mode. Standalone example builds use a
-            # non-FreeRTOS pico-littlefs and have no such target.
-            if(TARGET pico_multipass_freertos)
-                list(APPEND _example_deps pico_multipass_freertos)
-            endif()
         endif()
         # The FIDO2 example is a pure-HID USB device: it links TinyUSB's marked
         # device target (the SDK's bundled TinyUSB is 0.21.0, the same commit
