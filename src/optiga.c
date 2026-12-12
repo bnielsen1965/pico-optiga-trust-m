@@ -86,6 +86,7 @@ static bool g_op_inflight = false;
 static pico_optiga_protection_mode_t g_protection_mode =
     PICO_OPTIGA_PROTECTION_DEFAULT;
 static critical_section_t g_cs;
+static bool g_cs_inited = false;
 
 /* Completion callback shared by the util and crypt instances: both drive
  * the same optiga_cmd scheduler and one-shot event slot, and we run one
@@ -231,8 +232,18 @@ int pico_optiga_init(void) {
         return PICO_OPTIGA_OK;
     }
 
-    /* Assign the spin lock for the operation guard (pico-sdk 2.x). */
-    critical_section_init(&g_cs);
+    /* Assign the spin lock for the operation guard (pico-sdk 2.x).
+     *
+     * Claim-once: the lock comes from the SDK's exclusive-claim pool
+     * (8 spin locks on RP2350) and pico_optiga_deinit() never releases
+     * it — the guard is reserved for the lifetime of the device, so
+     * op_begin()/op_end() stay usable across init/deinit cycles.
+     * Re-initialising per command would otherwise exhaust the pool and
+     * panic the next claimant ("No spinlocks are available"). */
+    if (!g_cs_inited) {
+        critical_section_init(&g_cs);
+        g_cs_inited = true;
+    }
 
     /* 1. RST pin: drive high *before* enabling the output driver — the
      *    RP2350 GPIO OUT register defaults to 0, so a plain
@@ -381,6 +392,9 @@ int pico_optiga_deinit(void) {
 
     g_app_open = false;
     g_inited = false;
+    /* g_cs is deliberately left claimed: its spin lock is a once-only
+     * reservation for the lifetime of the device (see the claim-once
+     * guard in pico_optiga_init). */
     i2c_deinit(OPTIGA_I2C);
     return PICO_OPTIGA_OK;
 }
