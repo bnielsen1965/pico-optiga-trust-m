@@ -25,7 +25,7 @@
  * PAL_STATUS_FAILURE. The presentation layer treats a secret read
  * failure as a handshake failure (an unpaired chip) and a context read
  * failure as "no saved context" - the expected boot state until
- * `shield pair` has written /shield_secret.
+ * the pairing flow has written /shield_secret.
  *
  * The shared secret is stored in plaintext (plan decision D3, v1).
  */

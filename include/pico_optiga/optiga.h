@@ -44,7 +44,7 @@ extern "C" {
 #define PICO_OPTIGA_EUNPAIRED  (-9)   /* shielded connection: no pairing
                                          (no local secret, or the chip's
                                          0xE140 LcsO is below operational)
-                                         - run 'shield pair'            */
+                                         - run the pairing flow         */
 
 /* Human-readable description of an error code (never NULL). */
 const char *pico_optiga_strerror(int err);
@@ -346,7 +346,7 @@ typedef enum {
  *
  * The application must be open. Available in both builds (in a plain
  * build the protection sets compile away and every call is plain
- * anyway); the pairing tool that calls it is shielded-build-only.
+ * anyway).
  */
 int pico_optiga_advance_lcso(uint16_t oid, uint8_t new_state,
                              pico_optiga_lcso_form_t *form_used,

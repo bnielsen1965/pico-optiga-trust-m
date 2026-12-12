@@ -298,7 +298,7 @@ int pico_optiga_init(void) {
      *
      * D6, first half: no local secret => the chip is unpaired by
      * definition. Report it WITHOUT touching the bus (the caller keeps
-     * FIDO2/vault disabled; 'shield pair' is the remedy). */
+     * FIDO2/vault disabled; the pairing flow is the remedy). */
     OPTIGA_UTIL_SET_COMMS_PROTECTION_LEVEL(g_util, OPTIGA_COMMS_FULL_PROTECTION);
     OPTIGA_CRYPT_SET_COMMS_PROTECTION_LEVEL(g_crypt, OPTIGA_COMMS_FULL_PROTECTION);
 
@@ -1180,7 +1180,7 @@ const char *pico_optiga_strerror(int err) {
         return "shielded handshake failed (0x0107): secret mismatch - the "
                "chip is paired to a different host";
     case PICO_OPTIGA_EUNPAIRED:
-        return "shielded connection: chip is unpaired - run 'shield pair'";
+        return "shielded connection: chip is unpaired - run the pairing flow";
     default:
         return "unknown error";
     }
