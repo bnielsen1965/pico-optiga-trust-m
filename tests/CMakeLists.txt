@@ -20,10 +20,17 @@ set(PICO_OPTIGA_SRC "${CMAKE_CURRENT_SOURCE_DIR}/..")
 
 # Infineon host library headers (optiga_lib_return_codes.h et al.).
 # Resolution order mirrors the main library's CMakeLists:
-#   1. third_party/optiga-trust-m, if present in the checkout
+#   1. -DOPTIGA_TRUST_M_SOURCE_DIR=/path/to/local  (explicit)
 #   2. FetchContent from GitHub (same repo/tag as the firmware build)
-set(OPTIGA_TRUST_M_TEST_DIR "${PICO_OPTIGA_SRC}/third_party/optiga-trust-m")
-if(NOT EXISTS "${OPTIGA_TRUST_M_TEST_DIR}/include/common/optiga_lib_return_codes.h")
+if(DEFINED OPTIGA_TRUST_M_SOURCE_DIR)
+    set(OPTIGA_TRUST_M_TEST_DIR "${OPTIGA_TRUST_M_SOURCE_DIR}")
+    if(NOT EXISTS "${OPTIGA_TRUST_M_TEST_DIR}/include/common/optiga_lib_return_codes.h")
+        message(FATAL_ERROR
+            "OPTIGA_TRUST_M_SOURCE_DIR=${OPTIGA_TRUST_M_SOURCE_DIR} does not "
+            "look like an optiga-trust-m checkout (no include/common/"
+            "optiga_lib_return_codes.h).")
+    endif()
+else()
     include(FetchContent)
     FetchContent_Populate(optiga_trust_m_test
                           GIT_REPOSITORY "https://github.com/Infineon/optiga-trust-m.git"
@@ -68,10 +75,6 @@ target_include_directories(test_vault_kdf PRIVATE
 # sibling pico-atecc608 project (pure C, no Pico/hardware). The sources under
 # test live in examples/fido2/.
 set(FIDO2_SRC "${PICO_OPTIGA_SRC}/examples/fido2")
-
-# The firmware's pure-C crypto (src/firmware/crypto): the P-256/Sweet B
-# wrapper and the AES-256-CBC mode the CTAP PIN store uses.
-set(FIRMWARE_CRYPT "${CMAKE_CURRENT_SOURCE_DIR}/../../../src/firmware/crypto")
 
 # CBOR codec (fido_cbor.c).
 add_executable(test_cbor
@@ -126,8 +129,9 @@ target_compile_options(test_ctap PRIVATE -Wall -Wextra)
 
 # clientPin (fido_pin.c) — the CTAP2 PIN/UV protocol-2 state machine. Pure C;
 # a deterministic fake backend (keygen/ecdh/kdf/hmac/cbc/store/rand) stands in
-# for Sweet B + the chip. Vectors cross-checked against an independent
-# python implementation of the spec (DISCOVERABLE.md §5.1).
+# for the chip. Vectors cross-checked against an independent python
+# implementation of the spec. The CBC backend is the module's own
+# crypto/aes_cbc.c (real AES-256-CBC over the vault GCM core, NIST-verified).
 add_executable(test_pin
     test_pin.c
     "${FIDO2_SRC}/fido_pin.c"
@@ -135,89 +139,22 @@ add_executable(test_pin
     "${FIDO2_SRC}/fido_cose.c"
     "${FIDO2_SRC}/fido_sha256.c"
     "${PICO_OPTIGA_SRC}/examples/vault/vault_gcm.c"
-    "${FIRMWARE_CRYPT}/aes_cbc.c")
+    "${PICO_OPTIGA_SRC}/crypto/aes_cbc.c")
 target_include_directories(test_pin PRIVATE
     "${FIDO2_SRC}"
     "${PICO_OPTIGA_SRC}/examples/vault"
-    "${FIRMWARE_CRYPT}")
+    "${PICO_OPTIGA_SRC}/crypto")
 target_compile_options(test_pin PRIVATE -Wall -Wextra)
 
-# Sweet B (westerndigitalcorporation/sweet-b, audited by Trail of Bits) -
-# submodule at libs/sweet-b, master. Compiled directly (its own CMake is not
-# pulled in); the sources are self-contained, pure C (identical build on
-# host and firmware).
-set(SWEET_B_SRC "${CMAKE_CURRENT_SOURCE_DIR}/../../../libs/sweet-b")
-set(SWEET_B_SOURCES
-    "${SWEET_B_SRC}/src/sb_fe.c"
-    "${SWEET_B_SRC}/src/sb_sw_lib.c"
-    "${SWEET_B_SRC}/src/sb_sha256.c"
-    "${SWEET_B_SRC}/src/sb_hmac_sha256.c"
-    "${SWEET_B_SRC}/src/sb_hmac_drbg.c"
-    "${SWEET_B_SRC}/src/sb_hkdf.c")
-set(SWEET_B_INCLUDES
-    "${SWEET_B_SRC}/include"
-    "${SWEET_B_SRC}/src")
-
-# P-256 wrapper (src/firmware/crypto/p256.c) over Sweet B - the CTAP 2.1+
-# clientPin key agreement (DISCOVERABLE.md 3.3). The source lives in the
-# firmware tree (FIRMWARE_CRYPT, defined with the other paths above) and
-# compiles identically here. SB_WORD_SIZE=4 matches the 32-bit RP2350
-# firmware.
-add_executable(test_p256
-    test_p256.c
-    "${FIRMWARE_CRYPT}/p256.c"
-    ${SWEET_B_SOURCES})
-target_include_directories(test_p256 PRIVATE
-    "${FIRMWARE_CRYPT}"
-    ${SWEET_B_INCLUDES})
-target_compile_definitions(test_p256 PRIVATE
-    SB_WORD_SIZE=4
-    SB_FE_ASM=0)
-target_compile_options(test_p256 PRIVATE -Wall -Wextra)
-
-# Sweet B's own unit test suite (its sources compiled with -DSB_TEST, per
-# the recipe in libs/sweet-b/CMakeLists.txt). Loads the NIST CAVP vector
-# files from ./cavp/ at runtime, so the test runs from the source dir.
-add_executable(sweet_b
-    "${SWEET_B_SRC}/src/sb_test.c"
-    "${SWEET_B_SRC}/src/sb_test_cavp.c"
-    "${SWEET_B_SRC}/wycheproof/sb_wycheproof_ecdh_test.c"
-    "${SWEET_B_SRC}/wycheproof/sb_wycheproof_ecdsa_test.c"
-    "${SWEET_B_SRC}/wycheproof/sb_wycheproof_hmac_test.c"
-    ${SWEET_B_SOURCES})
-target_include_directories(sweet_b PRIVATE ${SWEET_B_INCLUDES})
-target_compile_definitions(sweet_b PRIVATE
-    SB_TEST
-    SB_WORD_SIZE=2
-    SB_FE_VERIFY_QR=1
-    SB_FE_ASM=0
-    SB_TIME=0
-    SB_UNROLL=3
-    SB_HMAC_DRBG_RESEED_INTERVAL=18
-    SB_HMAC_DRBG_MAX_BYTES_PER_REQUEST=128
-    SB_HMAC_DRBG_MAX_ENTROPY_INPUT_LENGTH=256)
-target_compile_options(sweet_b PRIVATE -Wall)
-
-# HKDF-SHA256 (sb_hkdf) - RFC 5869 vectors plus the CTAP 2.3 protocol-2 KDF
-# form. This is the KDF the firmware will use for the clientPin keys
-# (DISCOVERABLE.md 3.3).
-add_executable(test_hkdf
-    test_hkdf.c
-    "${SWEET_B_SRC}/src/sb_hkdf.c"
-    "${SWEET_B_SRC}/src/sb_hmac_sha256.c"
-    "${SWEET_B_SRC}/src/sb_sha256.c")
-target_include_directories(test_hkdf PRIVATE ${SWEET_B_INCLUDES})
-target_compile_options(test_hkdf PRIVATE -Wall -Wextra)
-
-# AES-256-CBC mode (src/firmware/crypto/aes_cbc.c) over the vault GCM core -
-# the CTAP PIN-store cipher (DISCOVERABLE.md 3.4). NIST SP 800-38A F.2.5/F.2.6.
+# AES-256-CBC mode (crypto/aes_cbc.c) over the vault GCM core — the
+# CTAP clientPin cipher. NIST SP 800-38A F.2.5/F.2.6.
 add_executable(test_aes_cbc
     test_aes_cbc.c
     "${PICO_OPTIGA_SRC}/examples/vault/vault_gcm.c"
-    "${FIRMWARE_CRYPT}/aes_cbc.c")
+    "${PICO_OPTIGA_SRC}/crypto/aes_cbc.c")
 target_include_directories(test_aes_cbc PRIVATE
     "${PICO_OPTIGA_SRC}/examples/vault"
-    "${FIRMWARE_CRYPT}")
+    "${PICO_OPTIGA_SRC}/crypto")
 target_compile_options(test_aes_cbc PRIVATE -Wall -Wextra)
 
 # Crypto PAL (pal/pal_crypt.c) - the Mbed TLS 4.x PSA backend for the
@@ -271,9 +208,6 @@ add_test(NAME fido_der COMMAND test_fido_der)
 add_test(NAME cred COMMAND test_cred)
 add_test(NAME ctap COMMAND test_ctap)
 add_test(NAME pin COMMAND test_pin)
-add_test(NAME p256 COMMAND test_p256)
-add_test(NAME sweet_b COMMAND sweet_b WORKING_DIRECTORY "${SWEET_B_SRC}")
-add_test(NAME hkdf COMMAND test_hkdf)
 add_test(NAME aes_cbc COMMAND test_aes_cbc)
 if(TARGET test_pal_crypt)
     add_test(NAME pal_crypt COMMAND test_pal_crypt)

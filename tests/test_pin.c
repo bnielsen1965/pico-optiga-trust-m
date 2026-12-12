@@ -8,7 +8,7 @@
 //   - keygen/ecdh/kdf: fixed keys (hmac_key = 0xB0+i, aes_key = 0xA0+i),
 //     so every protocol-2 construction is reproducible;
 //   - hmac: REAL HMAC-SHA-256 (fido_sha256);
-//   - cbc: REAL AES-256-CBC (src/firmware/crypto/aes_cbc.c, NIST-verified);
+//   - cbc: REAL AES-256-CBC (crypto/aes_cbc.c, NIST-verified);
 //   - store: a RAM record; rand: a counter.
 //
 // The setPin/changePin vectors below (newPinEnc, pinUvAuthParam,

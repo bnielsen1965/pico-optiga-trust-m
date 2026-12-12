@@ -1,6 +1,6 @@
 /*
- * test_aes_cbc.c - host known-answer tests for AES-256-CBC (the firmware's
- * PIN-store cipher, src/firmware/crypto/aes_cbc.c over the vault GCM core).
+ * test_aes_cbc.c - host known-answer tests for AES-256-CBC (the CTAP
+ * clientPin cipher, crypto/aes_cbc.c over the vault GCM core).
  *
  * Vectors: NIST SP 800-38A F.2.5 (CBC-AES256.Encrypt) and F.2.6
  * (CBC-AES256.Decrypt), transcribed from the official PDF
