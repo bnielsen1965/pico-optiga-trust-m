@@ -30,6 +30,10 @@
 
 #include "optiga_util.h"
 #include "optiga_crypt.h"
+/* ifx_i2c_config.h: the presentation-layer context (ifx_i2c_context_0,
+ * a public vendor symbol) — referenced by the deinit session wipe below
+ * (shielded builds only; the header resolves in both). */
+#include "ifx_i2c_config.h"
 #include "pal_os_datastore.h"
 #include "pal_os_event.h"
 
@@ -376,6 +380,17 @@ int pico_optiga_deinit(void) {
         return PICO_OPTIGA_OK;
     }
 
+    /* Serialized like every public call: take the op-guard slot, so the
+     * teardown cannot race an in-flight transceive from another task.
+     * EBUSY while an op is in flight — the caller retries (the same
+     * contract every guarded call documents). op_begin also re-applies
+     * the protection latch, so the close below runs under the session's
+     * mode rather than whatever residual level the vendor left. */
+    int rc = op_begin();
+    if (PICO_OPTIGA_OK != rc) {
+        return rc;
+    }
+
     if (NULL != g_util) {
         /* Best-effort close; only attempted when the open completed,
          * so a timed-out open is not stacked with a close command. */
@@ -391,8 +406,45 @@ int pico_optiga_deinit(void) {
         g_crypt = NULL;
     }
 
+#ifdef OPTIGA_COMMS_SHIELDED_CONNECTION
+    /* Session-state wipe. The presentation-layer context is a vendor
+     * STATIC (ifx_i2c_context_0), and neither the instance destroy nor
+     * close-application clears it: without this, the session key would
+     * sit in .bss until the next handshake overwrote it, and "deinit
+     * leaves no session key material in RAM" would be false. The field
+     * lists mirror the vendor's own canonical clears
+     * (CLEAR_SESSION_CONTEXT / CLEAR_SAVED_SESSION_CONTEXT in
+     * ifx_i2c_presentation_layer.c), so the context lands in exactly
+     * the state the stack itself leaves after clearing a session. Runs
+     * after close-application — the last transceive that uses the
+     * session — and before the state flips, under the op-guard slot,
+     * so nothing can transceive in between. PRL_STATE_IDLE (0x01) is
+     * private to that vendor file; mirrored here. */
+    {
+        ifx_i2c_prl_t *prl = &ifx_i2c_context_0.prl;
+        memset(prl->session_key, 0, sizeof(prl->session_key));
+        prl->master_sequence_number = 0;
+        prl->slave_sequence_number = 0;
+        prl->save_slave_sequence_number = 0;
+        prl->decryption_failure_counter = 0;
+        prl->data_retransmit_counter = 0;
+        prl->trans_repeat_status = 0;
+        prl->state = 0x01; /* PRL_STATE_IDLE */
+
+        ifx_i2c_prl_manage_context_t *saved = &prl->prl_saved_ctx;
+        memset(saved->session_key, 0, sizeof(saved->session_key));
+        saved->master_sequence_number = 0;
+        saved->negotiation_state = 0;
+        saved->save_slave_sequence_number = 0;
+        saved->decryption_failure_counter = 0;
+        saved->data_retransmit_counter = 0;
+        saved->stored_context_flag = 0;
+    }
+#endif
+
     g_app_open = false;
     g_inited = false;
+    op_end();
     /* g_cs is deliberately left claimed: its spin lock is a once-only
      * reservation for the lifetime of the device (see the claim-once
      * guard in pico_optiga_init). */

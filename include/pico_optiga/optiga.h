@@ -152,6 +152,12 @@ int pico_optiga_init(void);
  * Close the application (best effort) and tear down: destroys the
  * optiga_util instance and deinits I2C. Safe to call without a prior
  * init, and after a failed init.
+ *
+ * Serialized like every public call: returns PICO_OPTIGA_EBUSY while an
+ * operation is in flight — retry. In shielded builds the teardown also
+ * zeroes the presentation-layer session state (session key, sequence
+ * counters, saved context): after a successful deinit, no PRL session
+ * key material remains in RAM.
  */
 int pico_optiga_deinit(void);
 
